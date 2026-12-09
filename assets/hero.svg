@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 142 142" width="142" height="142" role="img" aria-label="蔚蓝档案导航页徽标">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4b9be0"/>
+      <stop offset="1" stop-color="#1b4b8a"/>
+    </linearGradient>
+  </defs>
+  <rect width="142" height="142" rx="30" fill="url(#bg)"/>
+  <circle cx="106" cy="38" r="18" fill="#ffffff" opacity="0.16"/>
+  <circle cx="34" cy="108" r="26" fill="#ffffff" opacity="0.1"/>
+  <path d="M30 96h82" stroke="#ffffff" stroke-opacity="0.35" stroke-width="4" stroke-linecap="round"/>
+  <text x="71" y="78" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="46" font-weight="700" fill="#ffffff">BA</text>
+  <text x="71" y="118" text-anchor="middle" font-family="Segoe UI, Microsoft YaHei UI, sans-serif" font-size="15" font-weight="600" fill="#ffffff" fill-opacity="0.85">导航页</text>
+</svg>

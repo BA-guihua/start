@@ -1,0 +1,43 @@
+name: 同步数据
+
+on:
+  schedule:
+    # 每 3 天一次：每月 1、4、7… 日 05:00 UTC
+    - cron: '0 5 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+
+      - name: 运行数据流水线
+        run: python scripts/sync_all.py
+
+      - name: 校验数据快照
+        run: python -m pytest -q tests/data
+
+      - name: 提交数据变更
+        run: |
+          if git diff --quiet -- data; then
+            echo "数据没有变化，跳过提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git commit -m "同步数据快照"
+          git push

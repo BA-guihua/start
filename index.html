@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="蔚蓝档案导航页：整合常用链接，并提供日服日历、好感规划与出场率查询。">
+  <title>蔚蓝档案 小工具合集</title>
+  <link rel="icon" href="assets/hero.svg">
+  <link rel="stylesheet" href="assets/base.css">
+  <link rel="stylesheet" href="assets/home.css">
+</head>
+<body>
+  <header class="site-header" data-nav></header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <h1><span>蔚蓝档案</span> 小工具合集</h1>
+        <div class="quick-links" id="quickLinks" aria-label="常用链接"></div>
+      </div>
+      <img class="hero-image" src="assets/hero.svg" width="142" height="142" alt="">
+    </section>
+
+    <nav class="tiles" aria-label="功能入口">
+      <a class="tile calendar" href="calendar/">
+        <span class="badge">历</span>
+        <span>
+          <strong>日服日历</strong>
+          <small>卡池、活动与作战排期</small>
+        </span>
+        <span class="arrow" aria-hidden="true">›</span>
+      </a>
+      <a class="tile gift" href="gift/">
+        <span class="badge">礼</span>
+        <span>
+          <strong>好感规划</strong>
+          <small>按学生优先级规划礼物分配</small>
+        </span>
+        <span class="arrow" aria-hidden="true">›</span>
+      </a>
+      <a class="tile usage" href="usage/">
+        <span class="badge">率</span>
+        <span>
+          <strong>出场率查询</strong>
+          <small>查看学生的出场率数据</small>
+        </span>
+        <span class="arrow" aria-hidden="true">›</span>
+      </a>
+      <div class="tile pending">
+        <span class="badge">…</span>
+        <span>
+          <strong>待定</strong>
+          <small>—</small>
+        </span>
+        <span class="arrow" aria-hidden="true">›</span>
+      </div>
+    </nav>
+  </main>
+
+  <footer class="site-footer">
+    数据来源：SchaleDB、Yuzu Trends、Plana Stats。游戏内容与角色权利归游戏权利方所有。
+  </footer>
+
+  <script type="module" src="assets/nav.js"></script>
+  <script type="module" src="assets/home.js"></script>
+</body>
+</html>

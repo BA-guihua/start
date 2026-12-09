@@ -1,0 +1,27 @@
+[
+  {
+    "name": "arona.icu",
+    "url": "https://arona.icu/main",
+    "note": "活动与卡池速查"
+  },
+  {
+    "name": "schaleDB",
+    "url": "https://schaledb.brightsu.cn/home",
+    "note": "学生与装备数据库"
+  },
+  {
+    "name": "BAwiki",
+    "url": "https://www.gamekee.com/ba/",
+    "note": "中文维基"
+  },
+  {
+    "name": "yuzutrend",
+    "url": "https://yuzutrends.app/dashboard/jp",
+    "note": "日服数据看板"
+  },
+  {
+    "name": "日服官方公告",
+    "url": "https://bluearchive.jp/news",
+    "note": "官方新闻"
+  }
+]

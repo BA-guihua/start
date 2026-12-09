@@ -1,0 +1,69 @@
+# 蔚蓝档案导航页
+
+整合蔚蓝档案常用链接，并自带三个工具的纯静态站点：
+
+- **日服日历**：卡池、活动与作战排期（月历视图、搜索、详情）
+- **好感规划**：按学生优先级规划礼物分配，支持截图识别库存
+- **出场率查询**：总力战 / 大决战四分段使用率，并可生成 Excel
+
+设计说明见 [设计文档.md](设计文档.md)，协作约定见 [AGENTS.md](AGENTS.md)。
+
+## 目录结构
+
+```
+.
+├─ index.html            # 导航首页
+├─ calendar/             # 日服日历
+├─ gift/                 # 好感规划
+├─ usage/                # 出场率查询
+├─ usage/excel/          # 就业统计生成器（Excel 导出）
+├─ assets/               # 共享样式、脚本、第三方库
+├─ data/                 # 数据快照（由流水线生成，不手改）
+├─ scripts/              # 数据流水线
+├─ tests/                # 测试
+└─ .github/workflows/    # 测试、数据同步、Pages 发布
+```
+
+## 本地运行
+
+站点是纯静态文件，但使用了 ES Modules，需要通过 HTTP 服务访问：
+
+```sh
+python -m http.server 8000
+```
+
+然后打开 <http://localhost:8000/>。
+
+## 测试
+
+```sh
+python -m pip install -r requirements.txt
+python -m pytest -q          # Python：流水线与数据校验
+node --test "tests/**/*.test.mjs"           # 前端：链接清单与页面资源引用
+```
+
+## 数据同步
+
+数据由 `scripts/` 下的流水线从上游抓取并写入 `data/`，GitHub Actions 每 3 天运行一次（cron `0 5 */3 * *`），也可在 Actions 页面手动触发。
+
+本地手动同步：
+
+```sh
+python scripts/sync_all.py
+```
+
+流水线先在临时目录生成并校验，通过后才覆盖 `data/`；失败时保留上一份快照，只更新对应的 `data/*-status.json`。
+
+## 部署
+
+1. 将仓库推送到 GitHub（默认分支 `main`）。
+2. 打开 **Settings → Pages**，把 **Source** 设为 **GitHub Actions**。
+3. 推送后 `发布 GitHub Pages` 工作流会先跑测试，通过后发布。
+
+## 数据来源
+
+- [SchaleDB](https://schaledb.com/)：学生、礼物、首领等游戏资料与图标
+- [Yuzu Trends](https://yuzutrends.app/)：日服排期、赛季目录、学生名单
+- [Plana Stats](https://www.plana-stats.com/)：总力战 / 大决战出场数据
+
+游戏内容与角色权利归游戏权利方所有；第三方库的许可证随库分发。
