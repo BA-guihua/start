@@ -47,7 +47,7 @@ body {
   backdrop-filter: blur(14px);
 }
 
-.brand {
+.topbar .brand {
   display: flex;
   align-items: center;
   gap: 13px;

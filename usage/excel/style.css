@@ -39,7 +39,7 @@ main {
   flex-wrap: wrap;
 }
 
-.brand {
+.top .brand {
   display: flex;
   align-items: center;
   gap: 10px;

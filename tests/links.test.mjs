@@ -24,3 +24,9 @@ test('链接名称与地址不重复', () => {
   assert.equal(new Set(urls).size, urls.length, '存在重复地址');
   assert.equal(new Set(names).size, names.length, '存在重复名称');
 });
+
+test('包含官网与百科入口', () => {
+  const urls = links.map((link) => link.url);
+  assert.ok(urls.includes('https://bluearchive-cn.com/'), '缺少沙勒官网');
+  assert.ok(urls.includes('https://kivo.wiki/'), '缺少古书馆 wiki');
+});

@@ -23,5 +23,15 @@
     "name": "日服官方公告",
     "url": "https://bluearchive.jp/news",
     "note": "官方新闻"
+  },
+  {
+    "name": "沙勒官网",
+    "url": "https://bluearchive-cn.com/",
+    "note": "游戏官方网站"
+  },
+  {
+    "name": "古书馆wiki",
+    "url": "https://kivo.wiki/",
+    "note": "基沃托斯古书馆百科"
   }
 ]
