@@ -1,0 +1,538 @@
+// 日服日历的 DOM 绑定层：读取 data/calendar.json，渲染月历、搜索与详情。
+// 纯逻辑都在 core.mjs 里，这里只负责把状态画到页面上。
+
+import {
+  ARMOR_LABELS,
+  HISTORY_KEY,
+  KINDS,
+  KIND_LABELS,
+  LANES,
+  WEEKDAYS,
+  addMonths,
+  barGeometry,
+  clampMonth,
+  coverageText,
+  entryKey,
+  formatJstStamp,
+  formatRange,
+  isMonthString,
+  isShortBar,
+  layoutWeek,
+  monthGrid,
+  monthOf,
+  monthRange,
+  monthTitle,
+  normalizeEntries,
+  pushHistory,
+  sanitizeHistory,
+  searchEntries,
+  todayJst,
+  weekItems,
+  weekRowCount,
+} from './core.mjs';
+
+const DATA_URL = new URL('../data/calendar.json', import.meta.url);
+const STATUS_URL = new URL('../data/calendar-status.json', import.meta.url);
+
+// 泳道内每行横条占用的高度（横条 28px + 间距）。
+const LANE_ROW_HEIGHT = 33;
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+const state = {
+  entries: [],
+  updated: '',
+  min: '',
+  max: '',
+  month: '',
+  enabled: new Set(KINDS),
+  highlighted: '',
+};
+
+let recent = [];
+let searchResultsOpen = false;
+
+/* ------------------------------------------------------------------ */
+/* 状态行                                                              */
+/* ------------------------------------------------------------------ */
+
+function setStatus(text, kind = 'info') {
+  const node = $('status');
+  node.textContent = text;
+  if (kind === 'error') node.dataset.state = 'error';
+  else delete node.dataset.state;
+}
+
+/* ------------------------------------------------------------------ */
+/* 详情弹窗                                                            */
+/* ------------------------------------------------------------------ */
+
+function armorBadges(armors) {
+  if (!armors || !armors.length) return null;
+  const list = el('span');
+  list.className = 'armor-list';
+  for (const armor of armors) {
+    const badge = el('span', (ARMOR_LABELS[armor.type] || armor.type) + (armor.difficulty ? ` ${armor.difficulty}` : ''));
+    badge.className = `armor-badge ${armor.type}`;
+    list.append(badge);
+  }
+  return list;
+}
+
+function showDetail(entry) {
+  const kind = $('detailKind');
+  kind.textContent = KIND_LABELS[entry.kind] + (entry.predicted ? ' · 预测' : '');
+  kind.className = `detail-kind ${entry.kind}`;
+
+  $('detailTitle').textContent = entry.title;
+  $('detailTime').textContent = formatRange(entry);
+
+  const meta = $('detailMeta');
+  meta.replaceChildren();
+  if (entry.season !== null && entry.season !== undefined) {
+    meta.append(el('span', `第 ${entry.season} 期`)).className = 'detail-chip';
+  }
+  const badges = armorBadges(entry.armors);
+  if (badges) meta.append(badges);
+  if ((entry.kind === 'raid' || entry.kind === 'grand' || entry.kind === 'frr') && !entry.armors?.length) {
+    meta.append(el('span', '护甲和难度待更新')).className = 'detail-chip muted';
+  }
+  if (entry.predicted) {
+    meta.append(el('span', '尚未官宣，仅为预测')).className = 'detail-chip muted';
+  }
+
+  const names = $('detailNames');
+  names.replaceChildren(...(entry.students || []).map((student) => el('li', student.name)));
+  names.hidden = !(entry.students && entry.students.length);
+
+  const source = $('detailSource');
+  source.href = entry.source;
+  $('detail').showModal();
+}
+
+/* ------------------------------------------------------------------ */
+/* 月历渲染                                                            */
+/* ------------------------------------------------------------------ */
+
+function buildBar(segment) {
+  const { item } = segment;
+  const button = el('button');
+  button.type = 'button';
+  button.className = `bar ${item.kind}`;
+  if (isShortBar(segment)) button.classList.add('short');
+  if (item.predicted) button.classList.add('predicted');
+  if (state.highlighted === entryKey(item)) button.classList.add('highlighted');
+
+  const { left, width } = barGeometry(segment);
+  button.style.left = `${left}%`;
+  button.style.width = `${width}%`;
+  button.style.top = `${segment.row * LANE_ROW_HEIGHT + 2}px`;
+  if (segment.continuesBefore) button.classList.add('from-before');
+  if (segment.continuesAfter) button.classList.add('to-after');
+
+  const label = `${KIND_LABELS[item.kind]} · ${item.title}`;
+  button.setAttribute('aria-label', label + (item.predicted ? '（预测）' : ''));
+  button.title = `${label} · ${item.start} 至 ${item.end}`;
+
+  const name = el('span', item.title);
+  name.className = 'bar-name';
+  button.append(name);
+
+  const badges = armorBadges(item.armors);
+  if (badges) button.append(badges);
+  if (item.predicted) {
+    const flag = el('span', '预测');
+    flag.className = 'bar-flag';
+    button.append(flag);
+  }
+
+  button.addEventListener('click', () => showDetail(item));
+  return button;
+}
+
+function renderGrid() {
+  const grid = $('grid');
+  const today = todayJst();
+  const fragment = document.createDocumentFragment();
+
+  const head = el('div');
+  head.className = 'weekdays';
+  head.append(el('span', '类别'), ...WEEKDAYS.map((day) => el('span', `周${day}`)));
+  fragment.append(head);
+
+  let selected = null;
+  for (const week of monthGrid(state.month)) {
+    const weekNode = el('div');
+    weekNode.className = 'week';
+    const heights = [];
+
+    week.forEach((date, index) => {
+      const suffix = `${monthOf(date) === state.month ? '' : ' out'}${date === today ? ' today' : ''}`;
+      const column = String(index + 2);
+
+      const cell = el('div');
+      cell.className = `cell${suffix}`;
+      cell.style.gridColumn = column;
+
+      const day = el('time', String(Number(date.slice(8))));
+      day.dateTime = date;
+      day.className = `day${suffix}`;
+      day.style.gridColumn = column;
+      day.style.gridRow = '1';
+
+      weekNode.append(cell, day);
+    });
+
+    LANES.forEach((lane, laneIndex) => {
+      const row = String(laneIndex + 2);
+      const label = el('span', lane.label);
+      label.className = 'lane-label';
+      label.style.gridRow = row;
+
+      const track = el('div');
+      track.className = 'lane';
+      track.style.gridRow = row;
+      track.setAttribute('aria-label', lane.label);
+
+      const kinds = new Set(lane.kinds.filter((kind) => state.enabled.has(kind)));
+      const segments = kinds.size ? layoutWeek(weekItems(state.entries, week[0], kinds), week[0]) : [];
+      for (const segment of segments) {
+        const bar = buildBar(segment);
+        if (bar.classList.contains('highlighted')) selected = bar;
+        track.append(bar);
+      }
+      heights.push(Math.max(1, weekRowCount(segments)) * LANE_ROW_HEIGHT);
+      weekNode.append(label, track);
+    });
+
+    weekNode.style.gridTemplateRows = `34px ${heights.map((height) => `${height}px`).join(' ')}`;
+    fragment.append(weekNode);
+  }
+
+  grid.replaceChildren(fragment);
+  return selected;
+}
+
+function render() {
+  const range = monthRange(state.entries);
+  const today = todayJst();
+  state.min = range ? range.min : monthOf(today);
+  state.max = range ? range.max : monthOf(today);
+  state.month = clampMonth(state.month || monthOf(today), state.min, state.max);
+
+  if (location.hash.slice(1) !== state.month) {
+    history.replaceState(null, '', `#${state.month}`);
+  }
+
+  const monthInput = $('month');
+  monthInput.min = state.min;
+  monthInput.max = state.max;
+  monthInput.value = state.month;
+
+  $('monthTitle').textContent = monthTitle(state.month);
+  $('prev').disabled = state.month <= state.min;
+  $('next').disabled = state.month >= state.max;
+
+  const selected = renderGrid();
+  if (searchResultsOpen) paintResults();
+  return selected;
+}
+
+/* ------------------------------------------------------------------ */
+/* 类别筛选                                                            */
+/* ------------------------------------------------------------------ */
+
+const filterButtons = new Map();
+
+function buildFilters() {
+  const wrap = $('filters');
+  for (const kind of KINDS) {
+    const button = el('button', KIND_LABELS[kind]);
+    button.type = 'button';
+    button.className = `filter ${kind}`;
+    button.setAttribute('aria-pressed', 'true');
+    button.addEventListener('click', () => {
+      if (state.enabled.has(kind)) state.enabled.delete(kind);
+      else state.enabled.add(kind);
+      button.setAttribute('aria-pressed', String(state.enabled.has(kind)));
+      render();
+    });
+    filterButtons.set(kind, button);
+    wrap.append(button);
+  }
+}
+
+function enableKind(kind) {
+  state.enabled.add(kind);
+  filterButtons.get(kind)?.setAttribute('aria-pressed', 'true');
+}
+
+/* ------------------------------------------------------------------ */
+/* 搜索                                                                */
+/* ------------------------------------------------------------------ */
+
+function scheduleButton(entry, withArmor) {
+  const button = el('button');
+  button.type = 'button';
+  button.className = 'search-hit';
+
+  const kind = el('span', KIND_LABELS[entry.kind]);
+  kind.className = `search-kind ${entry.kind}`;
+
+  const title = el('strong', entry.title);
+  title.className = 'search-title';
+
+  const dates = el('span', `${entry.season === null || entry.season === undefined ? '' : `S${entry.season} · `}${entry.start} 至 ${entry.end}${entry.predicted ? ' · 预测' : ''}`);
+  dates.className = 'search-dates';
+
+  button.append(kind, title, dates);
+  if (withArmor) {
+    const badges = armorBadges(entry.armors);
+    if (badges) button.append(badges);
+  }
+  return button;
+}
+
+function jumpTo(entry) {
+  state.highlighted = entryKey(entry);
+  state.month = monthOf(entry.start);
+  enableKind(entry.kind);
+  const bar = render();
+  if (bar) {
+    bar.focus({ preventScroll: true });
+    bar.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  showDetail(entry);
+}
+
+function paintResults() {
+  const box = $('searchResults');
+  const query = $('scheduleSearch').value;
+  const matches = searchEntries(state.entries, query);
+  box.replaceChildren(
+    ...matches.map((entry) => {
+      const button = scheduleButton(entry, true);
+      if (state.highlighted === entryKey(entry)) button.setAttribute('aria-current', 'true');
+      button.addEventListener('click', () => {
+        remember(entry);
+        state.highlighted = entryKey(entry);
+        for (const other of box.querySelectorAll('[aria-current]')) other.removeAttribute('aria-current');
+        button.setAttribute('aria-current', 'true');
+        jumpTo(entry);
+      });
+      return button;
+    }),
+  );
+  if (!matches.length) {
+    const empty = el('p', query.trim() ? '没有找到匹配的排期。' : '输入学生、首领、护甲或赛季号开始搜索。');
+    empty.setAttribute('role', 'status');
+    box.append(empty);
+  }
+}
+
+function showResults() {
+  searchResultsOpen = true;
+  $('searchResults').hidden = false;
+  paintResults();
+}
+
+function hideResults() {
+  searchResultsOpen = false;
+  $('searchResults').hidden = true;
+}
+
+/* ------------------------------------------------------------------ */
+/* 搜索历史                                                            */
+/* ------------------------------------------------------------------ */
+
+function loadHistory() {
+  try {
+    recent = sanitizeHistory(localStorage.getItem(HISTORY_KEY));
+  } catch {
+    recent = [];
+  }
+}
+
+function saveHistory() {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(recent));
+  } catch {
+    // 隐私模式等场景下写不进去：忽略，历史只在本次会话内有效。
+  }
+  paintHistory();
+}
+
+function remember(entry) {
+  recent = pushHistory(recent, entry);
+  saveHistory();
+}
+
+function paintHistory() {
+  const box = $('searchHistory');
+  $('clearHistory').hidden = !recent.length;
+  if (!recent.length) {
+    box.replaceChildren(el('p', '点选的排期会显示在这里。'));
+    return;
+  }
+  box.replaceChildren(
+    ...recent.map((item) => {
+      const button = scheduleButton(item, false);
+      button.addEventListener('click', () => {
+        hideResults();
+        const match =
+          state.entries.find((entry) => entryKey(entry) === entryKey(item)) ||
+          state.entries.find((entry) => entry.kind === item.kind && entry.start === item.start && entry.title === item.title);
+        jumpTo(match || { ...item, season: item.season ?? null, predicted: false, students: [], armors: [], source: 'https://yuzutrends.app/dashboard/jp' });
+      });
+      return button;
+    }),
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 读取数据                                                            */
+/* ------------------------------------------------------------------ */
+
+async function readSyncStatus() {
+  try {
+    const response = await fetch(STATUS_URL, { cache: 'no-store' });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function describeSnapshot(sync) {
+  const parts = [];
+  const stamp = formatJstStamp(state.updated);
+  parts.push(stamp ? `数据快照 ${stamp}（日本时间）` : '数据快照时间未知');
+  parts.push(`共 ${state.entries.length} 条排期`);
+  if (sync && sync.ok === false) {
+    parts.push(`最近一次同步失败（${sync.error || '原因未知'}），当前显示上一份快照`);
+  }
+  return parts.join(' · ');
+}
+
+async function load() {
+  const button = $('refresh');
+  if (button.disabled) return;
+  button.disabled = true;
+  setStatus('正在读取排期…');
+  try {
+    const response = await fetch(DATA_URL, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    const entries = normalizeEntries(payload);
+    if (!entries.length) throw new Error('排期数据为空');
+    state.entries = entries;
+    state.updated = typeof payload.updated === 'string' ? payload.updated : '';
+    $('coverage').textContent = coverageText(entries);
+    render();
+    const sync = await readSyncStatus();
+    setStatus(describeSnapshot(sync), sync && sync.ok === false ? 'error' : 'info');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (state.entries.length) {
+      setStatus(`刷新失败（${message}），继续显示上次读取的排期。`, 'error');
+    } else {
+      setStatus(`暂时无法读取排期（${message}），请稍后重试。`, 'error');
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 事件绑定                                                            */
+/* ------------------------------------------------------------------ */
+
+function bind() {
+  const search = $('scheduleSearch');
+  const results = $('searchResults');
+
+  search.addEventListener('input', showResults);
+  search.addEventListener('focus', showResults);
+  search.addEventListener('click', showResults);
+
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.target !== search && !results.contains(event.target)) hideResults();
+    },
+    true,
+  );
+
+  $('searchWrap').addEventListener('keydown', (event) => {
+    if (results.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      search.focus();
+      hideResults();
+      return;
+    }
+    const choices = [...results.querySelectorAll('button')];
+    if (!choices.length) return;
+    const index = choices.indexOf(document.activeElement);
+    if (event.key === 'Enter' && event.target === search) {
+      event.preventDefault();
+      choices[0].click();
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      choices[Math.max(0, Math.min(index + step, choices.length - 1))].focus();
+    }
+  });
+
+  $('clearHistory').addEventListener('click', () => {
+    recent = [];
+    saveHistory();
+  });
+
+  $('prev').addEventListener('click', () => {
+    state.month = addMonths(state.month, -1);
+    render();
+  });
+  $('next').addEventListener('click', () => {
+    state.month = addMonths(state.month, 1);
+    render();
+  });
+  $('today').addEventListener('click', () => {
+    state.month = monthOf(todayJst());
+    render();
+  });
+  $('month').addEventListener('change', (event) => {
+    const value = event.target.value;
+    if (isMonthString(value)) {
+      state.month = value;
+      render();
+    }
+  });
+
+  $('refresh').addEventListener('click', load);
+  $('detail').addEventListener('click', (event) => {
+    if (event.target === $('detail')) $('detail').close();
+  });
+}
+
+function init() {
+  buildFilters();
+  loadHistory();
+  paintHistory();
+  bind();
+
+  const hash = location.hash.slice(1);
+  state.month = isMonthString(hash) ? hash : monthOf(todayJst());
+  render();
+  load();
+}
+
+init();

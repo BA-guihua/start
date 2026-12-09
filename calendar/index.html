@@ -3,15 +3,89 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>日服日历 · 蔚蓝档案</title>
+  <meta name="description" content="查询蔚蓝档案日服卡池、活动及作战排期。">
+  <title>日服排期日历 · 蔚蓝档案</title>
+  <link rel="icon" href="../assets/hero.svg">
   <link rel="stylesheet" href="../assets/base.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="site-header" data-nav></header>
+
   <main class="container">
-    <h1>日服日历</h1>
-    <p class="status">该功能尚未实现。</p>
+    <div class="page-top">
+      <a class="brand" href="./"><span class="monogram">BA</span><strong>蔚蓝档案 日服档案</strong></a>
+      <span class="timezone">日本时间 · JST</span>
+    </div>
+
+    <section class="intro">
+      <div>
+        <h1>日服排期日历</h1>
+        <p id="coverage">正在读取排期覆盖范围…</p>
+      </div>
+      <button id="refresh" class="btn" type="button">↻ 刷新数据</button>
+    </section>
+
+    <div class="workspace">
+      <aside class="search-sidebar">
+        <section class="search-wrap panel" id="searchWrap" aria-labelledby="searchTitle">
+          <h2 id="searchTitle"><label for="scheduleSearch">搜索排期</label></h2>
+          <input id="scheduleSearch" type="search" placeholder="学生、首领、护甲或 S89" autocomplete="off" aria-controls="searchResults">
+          <div class="search-results" id="searchResults" aria-label="搜索结果" hidden></div>
+        </section>
+
+        <section class="history panel" aria-labelledby="historyTitle">
+          <div class="history-heading">
+            <h2 id="historyTitle">搜索历史</h2>
+            <button id="clearHistory" class="btn" type="button" hidden>清空</button>
+          </div>
+          <div id="searchHistory" class="history-list"></div>
+        </section>
+      </aside>
+
+      <section class="calendar panel" aria-labelledby="monthTitle">
+        <div class="toolbar">
+          <div class="month-controls">
+            <button id="prev" class="btn" type="button" aria-label="上个月">‹</button>
+            <h2 id="monthTitle"></h2>
+            <button id="next" class="btn" type="button" aria-label="下个月">›</button>
+          </div>
+          <div class="jump">
+            <label for="month">跳到月份</label>
+            <input id="month" type="month">
+            <button id="today" class="btn" type="button">本月</button>
+          </div>
+        </div>
+        <div id="filters" class="filters" aria-label="排期类别"></div>
+        <div class="scroll">
+          <div id="grid" class="grid"></div>
+        </div>
+      </section>
+    </div>
+
+    <p id="status" class="status" aria-live="polite">正在读取排期…</p>
   </main>
+
+  <footer class="site-footer">
+    排期数据来自 Yuzu Trends，名称与首领资料来自 SchaleDB；游戏内容与角色权利归游戏权利方所有。
+  </footer>
+
+  <dialog id="detail" aria-labelledby="detailTitle">
+    <div class="dialog-head">
+      <span id="detailKind" class="detail-kind"></span>
+      <form method="dialog"><button class="btn" type="submit" aria-label="关闭">×</button></form>
+    </div>
+    <h2 id="detailTitle"></h2>
+    <p id="detailTime" class="detail-time"></p>
+    <div id="detailMeta" class="detail-meta"></div>
+    <ul id="detailNames" class="detail-names" hidden></ul>
+    <div class="dialog-foot">
+      <a id="detailSource" target="_blank" rel="noopener noreferrer">查看来源 ↗</a>
+      <form method="dialog"><button class="btn btn-primary" type="submit">关闭</button></form>
+    </div>
+  </dialog>
+
   <script type="module" src="../assets/nav.js"></script>
+  <script type="module" src="app.mjs"></script>
 </body>
 </html>

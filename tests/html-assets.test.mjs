@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 async function htmlFiles(directory) {
   const found = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'tmp') continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) found.push(...await htmlFiles(path));
     else if (entry.name.endsWith('.html')) found.push(path);
