@@ -3,15 +3,86 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>出场率查询 · 蔚蓝档案</title>
+  <meta name="description" content="查询蔚蓝档案日服总力战与大决战的学生出场率、自出占比与开专分布。">
+  <title>学生出场率查询 · 蔚蓝档案</title>
+  <link rel="icon" href="../assets/hero.svg">
   <link rel="stylesheet" href="../assets/base.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="site-header" data-nav></header>
-  <main class="container">
-    <h1>出场率查询</h1>
-    <p class="status">该功能尚未实现。</p>
+
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo"><span>BA</span></div>
+      <div class="brand-text">
+        <h1>学生出场率查询</h1>
+        <p>总力战 / 大决战 · 日服 · 数据源 Plana Stats</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="datum" id="datum">
+        <div class="datum-main"><span class="pulse"></span><b id="db-date">载入中…</b></div>
+        <div class="datum-sub" id="db-count">正在读取本地数据库</div>
+        <div class="datum-sub" id="sync-checked" role="status">离线快照</div>
+      </div>
+      <a id="excel-link" class="btn-refresh excel-link" href="excel/">生成 Excel</a>
+      <button id="refresh-btn" class="btn-refresh" type="button" title="重新读取站点已发布的快照">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 5v6h-6"/></svg>
+        <span>刷新</span>
+      </button>
+    </div>
+  </div>
+
+  <details id="sync-status" hidden>
+    <summary id="sync-summary"></summary>
+    <div class="sync-details">
+      <p id="sync-times"></p>
+      <ul id="sync-issues"></ul>
+    </div>
+  </details>
+
+  <main>
+    <aside class="sidebar">
+      <section class="panel students-panel">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search" type="search" placeholder="搜索学生名字或 ID" autocomplete="off" spellcheck="false" aria-label="搜索学生">
+          <button id="search-clear" class="search-clear" type="button" aria-label="清除" hidden>×</button>
+        </div>
+        <div class="panel-label">
+          <span>学生一览 · 按平均出场率</span>
+          <span id="stu-total" class="counter"></span>
+        </div>
+        <div id="student-list" class="scroll list"></div>
+      </section>
+
+      <section class="panel raids-panel">
+        <div class="panel-label raids-label">
+          <span id="raid-label">登场场次</span>
+          <button id="low-use" class="chip-btn" type="button" title="显示任意分段都不足 20%、但百名内有人使用过的场次">顶分低使用率展示</button>
+          <label class="toggle" title="打开后只显示「1-20000 名」出场率 > 20% 的场次">
+            <input type="checkbox" id="only-one">
+            <i></i><span>仅看一档</span>
+          </label>
+        </div>
+        <div class="sort-row">
+          <button class="sort-btn" type="button" data-sort="1-20000名" title="按 1-20000 名使用率从高到低排序">按1-20000<br>使用率排序</button>
+          <button class="sort-btn" type="button" data-sort="Lunatic难度" title="按 Lunatic 难度使用率从高到低排序">按Lunatic<br>使用率排序</button>
+          <button class="sort-btn" type="button" data-sort="1-1000名" title="按 1-1000 名使用率从高到低排序">按1-1000<br>使用率排序</button>
+          <button class="sort-btn" type="button" data-sort="1-100名" title="按 1-100 名使用率从高到低排序">按1-100<br>使用率排序</button>
+        </div>
+        <div id="raid-list" class="scroll list"></div>
+      </section>
+    </aside>
+
+    <section id="detail" class="detail" aria-live="polite"></section>
   </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
   <script type="module" src="../assets/nav.js"></script>
+  <script type="module" src="app.mjs"></script>
 </body>
 </html>
