@@ -3,15 +3,113 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>好感规划 · 蔚蓝档案</title>
+  <meta name="description" content="按学生与礼物库存规划蔚蓝档案日服好感度，生成礼物分配方案。">
+  <title>礼物规划室 · 蔚蓝档案</title>
+  <link rel="icon" href="../assets/hero.svg">
   <link rel="stylesheet" href="../assets/base.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="site-header" data-nav></header>
-  <main class="container">
-    <h1>好感规划</h1>
-    <p class="status">该功能尚未实现。</p>
+
+  <main class="wrap">
+    <div class="page-top">
+      <a class="brand" href="./"><span>✦</span> 礼物规划室</a>
+      <div class="page-top-right">
+        <a href="https://schaledb.com/">数据来源 SchaleDB ↗</a>
+        <div class="datum" id="datum">
+          <div class="datum-main"><span class="pulse"></span><b id="synced">读取中…</b></div>
+          <div class="datum-sub" id="datum-sub">正在读取礼物数据</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="hero-copy">
+        <p class="kicker">蔚蓝档案 / 好感度工具</p>
+        <h1>把礼物送给最需要的她</h1>
+        <p>选择学生、录入库存，查看每位学生能达到的好感等级。</p>
+      </div>
+      <img class="hero-image" src="hero-gift.png" width="200" height="200" alt="打开的礼物盒插图">
+    </div>
+
+    <p id="status" role="status">正在读取 SchaleDB 数据…</p>
+
+    <section class="settings">
+      <h2>分配设置</h2>
+      <label class="switch"><input id="cap" type="checkbox" checked> 好感 50 级封顶</label>
+      <div>
+        <label for="mode">允许使用的经验档位</label>
+        <select id="mode">
+          <option value="strict">金礼 60，紫礼 240</option>
+          <option value="wide">金礼 40、60，紫礼 180、240</option>
+        </select>
+      </div>
+      <div>
+        <label for="strategy">提升方式</label>
+        <select id="strategy">
+          <option value="priority">优先提升</option>
+          <option value="global">全局提升</option>
+        </select>
+      </div>
+      <p id="strategyHint">按目标列表从上到下分配。关闭 50 级封顶后按 100 级计算，请确认学生已解锁相应上限。</p>
+    </section>
+
+    <div class="layout">
+      <section class="target-panel">
+        <h2>好感目标 <small id="count">0 / 20</small></h2>
+        <div class="student-search">
+          <label for="student">搜索学生</label>
+          <input id="student" type="search" placeholder="选择好感目标学生" autocomplete="off">
+          <div id="matches" class="matches" aria-label="学生搜索结果" hidden></div>
+        </div>
+        <ol id="targets"></ol>
+      </section>
+
+      <section class="inventory-panel">
+        <h2>礼物库存</h2>
+        <label for="noInventory" class="inventory-switch">
+          <input type="checkbox" id="noInventory">
+          <span class="switch-track" aria-hidden="true"></span>
+          <span><b>不上传礼物数量</b><span class="switch-detail">仅生成礼物分配方案</span></span>
+        </label>
+        <p id="noInventoryHint" hidden>按礼物种类给出推荐对象。录入数量后可计算件数和预计等级。</p>
+
+        <div class="ocr-panel" id="ocrPanel">
+          <label for="file">上传道具截图</label>
+          <input id="file" type="file" accept="image/*">
+          <button id="scan" type="button" disabled>识别</button>
+          <p id="ocrStatus" role="status"></p>
+          <details class="examples">
+            <summary>截图参考</summary>
+            <p>截图时保留完整的五列礼物、每件礼物的图标和右下角数量。</p>
+            <div class="sample-grid">
+              <figure><img src="reference-gold.png" width="773" height="434" alt="金礼库存截图，五列礼物和数量完整可见" loading="lazy"><figcaption>金礼截图</figcaption></figure>
+              <figure><img src="reference-purple.png" width="761" height="282" alt="紫礼库存截图，五列礼物和数量完整可见" loading="lazy"><figcaption>紫礼截图</figcaption></figure>
+            </div>
+          </details>
+        </div>
+
+        <label for="gift" id="giftLabel">搜索礼物</label>
+        <input id="gift" type="search" placeholder="输入礼物名称">
+        <div id="inventory" class="inventory"></div>
+      </section>
+    </div>
+
+    <section id="results">
+      <div class="result-heading">
+        <h2>分配方案</h2>
+        <button id="export" type="button" disabled>导出 PNG</button>
+      </div>
+      <button class="primary" id="calculate">生成分配方案 →</button>
+      <p id="exportStatus" role="status"></p>
+      <div id="result" aria-live="polite">添加学生并录入礼物库存后即可计算。</div>
+    </section>
   </main>
+
+  <footer class="wrap">学生列表使用 SchaleDB 的默认实装排序 · 设置和库存保存在当前浏览器</footer>
+
   <script type="module" src="../assets/nav.js"></script>
+  <script type="module" src="app.mjs"></script>
 </body>
 </html>
