@@ -1,0 +1,263 @@
+{
+  "generated": "2026-11-18T04:00:00Z",
+  "snapshot": {
+    "generatedAt": "2026-11-18T03:30:00Z",
+    "latestDate": 20250901,
+    "raidCount": 19,
+    "blockCount": 20
+  },
+  "students": [
+    {
+      "id": 10000,
+      "name": "爱露",
+      "order": 1,
+      "released": "2021-11-17"
+    },
+    {
+      "id": 10001,
+      "name": "霞",
+      "order": 2,
+      "released": "2022-01-19"
+    },
+    {
+      "id": 10002,
+      "name": "铃美",
+      "order": 3,
+      "released": "2022-06-22"
+    },
+    {
+      "id": 10003,
+      "name": "日和",
+      "order": 4,
+      "released": "2022-09-21"
+    },
+    {
+      "id": 10004,
+      "name": "日奈",
+      "order": 5,
+      "released": "2023-01-18"
+    }
+  ],
+  "battles": [
+    {
+      "k": "JP/20240301.db|",
+      "db": "JP/20240301.db",
+      "type": "TA",
+      "season": "S1",
+      "date": 20240301,
+      "title": "气垫船",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20240401.db|",
+      "db": "JP/20240401.db",
+      "type": "TA",
+      "season": "S2",
+      "date": 20240401,
+      "title": "主教",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20240501.db|Heavy",
+      "db": "JP/20240501.db",
+      "type": "GA",
+      "season": "S3",
+      "date": 20240501,
+      "title": "黑影",
+      "armor": "Heavy",
+      "terrain": "Indoor",
+      "difficulty": "Torment"
+    },
+    {
+      "k": "JP/20240501.db|Light",
+      "db": "JP/20240501.db",
+      "type": "GA",
+      "season": "S3",
+      "date": 20240501,
+      "title": "黑影",
+      "armor": "Light",
+      "terrain": "Indoor",
+      "difficulty": "Torment"
+    },
+    {
+      "k": "JP/20240601.db|",
+      "db": "JP/20240601.db",
+      "type": "TA",
+      "season": "S4",
+      "date": 20240601,
+      "title": "鸡",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Lunatic"
+    },
+    {
+      "k": "JP/20240701.db|Special",
+      "db": "JP/20240701.db",
+      "type": "GA",
+      "season": "S5",
+      "date": 20240701,
+      "title": "黑白",
+      "armor": "Special",
+      "terrain": "Indoor",
+      "difficulty": "Torment"
+    },
+    {
+      "k": "JP/20240801.db|Elastic",
+      "db": "JP/20240801.db",
+      "type": "GA",
+      "season": "S6",
+      "date": 20240801,
+      "title": "格兹",
+      "armor": "Elastic",
+      "terrain": "Outdoor",
+      "difficulty": "Torment"
+    },
+    {
+      "k": "JP/20240901.db|",
+      "db": "JP/20240901.db",
+      "type": "TA",
+      "season": "S7",
+      "date": 20240901,
+      "title": "油桶蟹",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20241001.db|",
+      "db": "JP/20241001.db",
+      "type": "TA",
+      "season": "S8",
+      "date": 20241001,
+      "title": "噩梦急行",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20241101.db|Heavy",
+      "db": "JP/20241101.db",
+      "type": "GA",
+      "season": "S9",
+      "date": 20241101,
+      "title": "耶索德",
+      "armor": "Heavy",
+      "terrain": "Indoor",
+      "difficulty": "Torment"
+    },
+    {
+      "k": "JP/20241201.db|",
+      "db": "JP/20241201.db",
+      "type": "TA",
+      "season": "S10",
+      "date": 20241201,
+      "title": "格武拉",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250101.db|",
+      "db": "JP/20250101.db",
+      "type": "TA",
+      "season": "S11",
+      "date": 20250101,
+      "title": "格里高利",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250201.db|",
+      "db": "JP/20250201.db",
+      "type": "TA",
+      "season": "S12",
+      "date": 20250201,
+      "title": "霍德",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250301.db|",
+      "db": "JP/20250301.db",
+      "type": "TA",
+      "season": "S13",
+      "date": 20250301,
+      "title": "切赛德",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250401.db|",
+      "db": "JP/20250401.db",
+      "type": "TA",
+      "season": "S14",
+      "date": 20250401,
+      "title": "蛇",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250501.db|",
+      "db": "JP/20250501.db",
+      "type": "TA",
+      "season": "S15",
+      "date": 20250501,
+      "title": "气垫船",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250601.db|",
+      "db": "JP/20250601.db",
+      "type": "TA",
+      "season": "S16",
+      "date": 20250601,
+      "title": "主教",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250701.db|",
+      "db": "JP/20250701.db",
+      "type": "TA",
+      "season": "S17",
+      "date": 20250701,
+      "title": "鸡",
+      "armor": "",
+      "terrain": "Outdoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250801.db|",
+      "db": "JP/20250801.db",
+      "type": "TA",
+      "season": "S18",
+      "date": 20250801,
+      "title": "黑影",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    },
+    {
+      "k": "JP/20250901.db|",
+      "db": "JP/20250901.db",
+      "type": "TA",
+      "season": "S19",
+      "date": 20250901,
+      "title": "黑白",
+      "armor": "",
+      "terrain": "Indoor",
+      "difficulty": "Extreme"
+    }
+  ]
+}

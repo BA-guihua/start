@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="按实装范围生成蔚蓝档案日服就业统计 Excel，含正表与排名。">
+  <title>就业统计生成器 · 蔚蓝档案</title>
+  <link rel="icon" href="../../assets/hero.svg">
+  <link rel="stylesheet" href="../../assets/base.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/jszip.min.js"></script>
+</head>
+<body>
+  <header class="site-header" data-nav></header>
+
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">BA</span><span>蔚蓝档案<span class="brand-meta">日服赛季数据</span></span></div>
+    <nav class="top-actions" aria-label="页面工具">
+      <a class="quiet" href="../">返回出场率查询</a>
+      <button class="quiet" id="reload" type="button">重新读取数据</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>就业统计生成器</h1>
+      <p>选择实装范围，按总力战和大决战数据生成带排名的 Excel。</p>
+    </section>
+
+    <section class="status" aria-label="数据库状态">
+      <div><span>赛季目录同步 · 北京时间</span><strong id="synced">读取中…</strong></div>
+      <div><span>总力战 · 最新统计</span><strong id="ta">—</strong><small id="ta-date"></small></div>
+      <div><span>大决战 · 最新统计</span><strong id="ga">—</strong><small id="ga-date"></small></div>
+      <div><span>出场统计快照</span><strong id="snapshot">—</strong><small id="coverage"></small></div>
+    </section>
+    <p class="notice" id="coverage-warning" hidden></p>
+    <p class="notice" id="release-warning" hidden></p>
+
+    <section class="card">
+      <div class="section-head">
+        <div><h2>学生范围</h2><p>按日服实装顺序选取，首尾均纳入。赛季统计覆盖数据库中的历史记录。</p></div>
+        <span class="counter" id="selection-count">0 名学生</span>
+      </div>
+      <div class="range">
+        <div><span class="field-label" id="first-label">首位学生</span><button type="button" class="student-select" data-pick="first" aria-labelledby="first-label">搜索学生</button></div>
+        <div class="range-arrow" aria-hidden="true">→</div>
+        <div><span class="field-label" id="last-label">末位学生</span><button type="button" class="student-select" data-pick="last" aria-labelledby="last-label">搜索学生</button></div>
+      </div>
+      <details class="roster" id="roster-panel" hidden><summary>查看入选学生</summary><div id="roster"></div></details>
+    </section>
+
+    <section class="card rules">
+      <div class="section-head">
+        <div><h2>特殊场次规则</h2><p>指定学生、赛季、护甲和分段。添加后，该场即使不足 20% 也可参与统计。</p></div>
+        <span class="counter" id="rules-count">0 条规则</span>
+      </div>
+      <form id="rule-form">
+        <div><span class="field-label" id="rule-student-label">学生</span><button type="button" class="student-select" data-pick="rule" aria-labelledby="rule-student-label">搜索学生</button></div>
+        <div><label class="field-label" for="season">赛季及护甲</label><select id="season" required></select></div>
+        <div><label class="field-label" for="bracket">分段</label><select id="bracket" required></select></div>
+        <fieldset class="rule-options">
+          <legend>这条场次记录如何处理</legend>
+          <div class="rule-toggles">
+            <label class="rule-toggle">
+              <input id="rule-mark" type="checkbox" checked>
+              <span><strong>正表打勾</strong><small>在正表左侧该场次和分段显示出场标记。</small></span>
+            </label>
+            <label class="rule-toggle">
+              <input id="rule-count" type="checkbox" checked>
+              <span><strong>计入出场次数</strong><small>将这期计入次数。同一期大决战的多种护甲仍只计一次。</small></span>
+            </label>
+            <label class="rule-toggle">
+              <input id="rule-average" type="checkbox" checked>
+              <span><strong>计入平均使用率</strong><small>将这场的使用率纳入平均。只出场一期时，平均值仍留空。</small></span>
+            </label>
+          </div>
+        </fieldset>
+        <div class="rule-actions">
+          <button class="quiet" type="button" id="cancel-rule" hidden>取消编辑</button>
+          <button class="secondary" type="submit" id="save-rule">添加规则</button>
+        </div>
+      </form>
+      <p id="rule-error" class="error" role="status"></p>
+      <div id="rule-list"></div>
+    </section>
+
+    <section class="export card">
+      <div>
+        <h2>导出 Excel</h2>
+        <p>包含「正表」和「排名」。单期平均值与未参评名次留空。</p>
+        <p id="feedback" role="status" aria-live="polite"></p>
+      </div>
+      <button id="export" class="primary" type="button" disabled>生成并下载 Excel <span aria-hidden="true">↓</span></button>
+    </section>
+  </main>
+
+  <dialog id="picker" aria-labelledby="picker-title">
+    <div class="dialog-head">
+      <h2 id="picker-title">选择学生</h2>
+      <button class="quiet" id="close-picker" type="button" aria-label="关闭">关闭</button>
+    </div>
+    <label class="field-label" for="search">姓名、英文名或学生 ID</label>
+    <input type="search" id="search" placeholder="例如：铃美、霞或 10129" autocomplete="off">
+    <div id="results" class="results"></div>
+  </dialog>
+
+  <script type="module" src="../../assets/nav.js"></script>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>
