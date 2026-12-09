@@ -60,6 +60,15 @@ python scripts/sync_all.py
 2. 打开 **Settings → Pages**，把 **Source** 设为 **GitHub Actions**。
 3. 推送后 `发布 GitHub Pages` 工作流会先跑测试，通过后发布。
 
+## 与参考站的差异
+
+功能与界面照搬参考站，以下几点有意不同：
+
+- **学生名单更全**：好感规划收录全部 283 名已实装学生，参考站排除了「星野（武装）」与「瞬（泳装）」。
+- **羁绊经验表**：取参考站发布的 101 级累计经验快照（`https://ba-guihua.github.io/gift/levels.json`）。
+- **礼物模板为合成特征**：流水线把 SchaleDB 礼物图标按稀有度卡面合成并校准后采样成 16×12×3 特征，不依赖游戏截图；实测两张示例截图里的 23 件礼物全部命中。
+- **截图识别离线可用**：Tesseract.js 脚本、核心与英文语言包随站点内置（`gift/vendor/tesseract/`），识别时不访问外网。
+
 ## 数据来源
 
 - [SchaleDB](https://schaledb.com/)：学生、礼物、首领等游戏资料与图标
