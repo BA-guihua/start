@@ -16,10 +16,10 @@
 ├─ calendar/             # 日服日历
 ├─ gift/                 # 好感规划
 ├─ usage/                # 出场率查询
-├─ usage/excel/          # 就业统计生成器（Excel 导出）
+├─ usage/excel/          # 就业统计生成器（模板工作簿 + 填充逻辑）
 ├─ assets/               # 共享样式、脚本（含 data/ 快照读取）、第三方库
 ├─ data/                 # 数据快照（由流水线生成，不手改）
-├─ scripts/              # 数据流水线（pipeline_common.py 为共用的抓取与落盘组件）
+├─ scripts/              # 数据流水线（pipeline_common.py 共用；含 Excel 模板生成）
 ├─ tests/                # 测试
 └─ .github/workflows/    # 测试、数据同步、Pages 发布
 ```
@@ -54,6 +54,17 @@ python scripts/sync_all.py --only usage.py    # 只跑一条（调试用）
 ```
 
 流水线先在临时目录生成并校验，通过后才覆盖 `data/`；失败时保留上一份快照，只更新对应的 `data/*-status.json`。
+
+### Excel 模板
+
+`usage/excel/template.xlsx` 是生成的产物，不要手改。版式改动走两步：
+
+```sh
+python scripts/extract_excel_layout.py <参考工作簿.xlsx>   # 抽取块级样式到 usage_excel_layout.json
+python scripts/usage_excel_template.py                      # 重新生成模板
+```
+
+模板只带样式与固定标签（正表 1 个有数据区块 + 1 个无数据区块，各 25 行；排名表两行表头 + 1 行样板），学生数据由浏览器端 `usage/excel/workbook.mjs` 回填。改布局时 `LAYOUT` 常量需与脚本里的常量保持一致。
 
 ## 部署
 

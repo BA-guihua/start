@@ -705,6 +705,23 @@ main {
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
+/* 招募类型徽标（与 Excel 正表的类型 chip 同一套配色） */
+.recruit {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.7;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.recruit.r-perm { color: #2972f4; background: #e5efff; }
+.recruit.r-limit { color: #b3261e; background: #ffe9e8; }
+.recruit.r-event { color: #319b62; background: #eafaf1; }
+.recruit.r-fes { color: #d000b4; background: #ffebfc; }
+
 .chip {
   font-size: 11px;
   padding: 3px 9px;

@@ -27,10 +27,18 @@ import { readJson } from '../assets/data.mjs';
 
 const DATA = new URL('../data/', import.meta.url);
 
+const RECRUIT_CLASS = {
+  常驻: 'r-perm',
+  限定: 'r-limit',
+  活动赠送: 'r-event',
+  FES限定: 'r-fes',
+};
+
 const state = {
   index: null,
   avatars: null,
   status: null,
+  recruit: new Map(),
   query: '',
   sid: null,
   raidKey: null,
@@ -184,6 +192,13 @@ function renderStudents() {
   }
   box.append(fragment);
   if (active) active.scrollIntoView({ block: 'nearest' });
+}
+
+function recruitChip(id) {
+  const recruit = state.recruit.get(Number(id));
+  if (!recruit) return '';
+  const className = RECRUIT_CLASS[recruit] ?? 'r-perm';
+  return `<span class="recruit ${className}">${escapeHtml(recruit)}</span>`;
 }
 
 /* ---------- 登场场次 ---------- */
@@ -397,7 +412,7 @@ function renderDetail() {
     <div class="detail-head">
       ${avatarHtml(student.id, 'big-avatar', 62)}
       <div class="dh-text">
-        <div class="dh-name"><h2>${escapeHtml(student.name)}</h2><small>#${student.id}</small></div>
+        <div class="dh-name"><h2>${escapeHtml(student.name)}</h2>${recruitChip(student.id)}<small>#${student.id}</small></div>
         <div class="dh-raid">${battleTypeLabel(battle)} <b>${escapeHtml(battle.title ?? '')}</b> · ${escapeHtml(battle.terrain ?? '')} · ${formatDate(battle.date)}</div>
         <div class="chips">${chips}</div>
       </div>
@@ -485,14 +500,19 @@ function toast(html, duration = 5200) {
 }
 
 async function readSnapshot(bust) {
-  const [index, avatars, status] = await Promise.all([
+  const [index, avatars, status, catalog] = await Promise.all([
     loadJson('usage-index.json', bust),
     loadJson('usage-avatars.json', bust).catch(() => null),
     loadJson('usage-status.json', bust).catch(() => null),
+    // 招募类型只在目录里，缺了也不影响其它视图。
+    loadJson('usage-catalog.json', bust).catch(() => null),
   ]);
   state.index = index;
   state.avatars = avatars;
   state.status = status;
+  state.recruit = new Map((catalog?.students ?? [])
+    .filter((student) => student.recruit)
+    .map((student) => [Number(student.id), student.recruit]));
 }
 
 async function refresh() {
