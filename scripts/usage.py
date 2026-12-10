@@ -70,6 +70,8 @@ MANIFEST_URL = "https://d10ckrrtuobdz8.cloudfront.net/v2/manifest.json"
 CDN = "https://d10ckrrtuobdz8.cloudfront.net/v2/"
 SCHALEDB = "https://schaledb.com/data/"
 ICON_URL = "https://schaledb.com/images/student/icon/{id}.webp"
+# 招募类型：SchaleDB 不提供，取自 Yuzu Trends 的学生表（TSV）。
+RECRUIT_URL = "https://yuzutrends.app/txt/en/students.txt"
 
 BRACKETS = ["1-20000名", "Lunatic难度", "1-1000名", "1-100名"]
 THRESHOLD = 20
@@ -93,6 +95,14 @@ ROLE_CN = {
     "Supporter": "辅助",
     "TacticalSupport": "战术支援",
     "Vehicle": "载具",
+}
+# Archive 是已并入常驻池的复刻学生，与 Permanent 同归「常驻」。
+RECRUIT_CN = {
+    "Permanent": "常驻",
+    "Archive": "常驻",
+    "Limited": "限定",
+    "Event": "活动赠送",
+    "Fes": "FES限定",
 }
 AVATAR_SIZE = 64
 AVATAR_COLUMNS = 17
@@ -169,6 +179,34 @@ def load_roster(use_cache: bool) -> list[dict[str, Any]]:
         )
     roster.sort(key=lambda student: (student["order"], student["id"]))
     return roster
+
+
+def load_recruit(use_cache: bool) -> dict[int, str]:
+    """学生 ID -> 招募类型（常驻 / 限定 / 活动赠送 / FES限定）。
+
+    数据源是第三方 TSV（Yuzu Trends），只用于展示：缺列或整体不可用时返回空表，
+    让主流程照常产出快照，表格里该列留空即可。
+    """
+    text = fetch_cached(RECRUIT_URL, "yuzutrends-students.txt", use_cache).decode("utf-8")
+    rows = [line for line in text.splitlines() if line and not line.startswith("#")]
+    if not rows:
+        return {}
+    header = rows[0].split("\t")
+    if "Id" not in header or "Recruit" not in header:
+        print("招募类型：数据源缺少 Id/Recruit 列，本次留空", file=sys.stderr)
+        return {}
+    id_at = header.index("Id")
+    recruit_at = header.index("Recruit")
+    need = max(id_at, recruit_at)
+    mapping: dict[int, str] = {}
+    for line in rows[1:]:
+        fields = line.split("\t")
+        if len(fields) <= need or not fields[id_at].strip().isdigit():
+            continue
+        label = RECRUIT_CN.get(fields[recruit_at].strip(), "")
+        if label:
+            mapping[int(fields[id_at])] = label
+    return mapping
 
 
 def load_raid_lookup(use_cache: bool) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
@@ -832,6 +870,7 @@ def write_catalog(
     snapshot: Mapping[str, Any],
     roster: Sequence[Mapping[str, Any]],
     released: Mapping[int, str],
+    recruit: Mapping[int, str],
     battles: Sequence[Mapping[str, Any]],
 ) -> None:
     write_json(
@@ -848,6 +887,7 @@ def write_catalog(
                     "released": released.get(student["id"], ""),
                     "type": student["type"],
                     "role": student["role"],
+                    "recruit": recruit.get(student["id"], ""),
                 }
                 for student in roster
             ],
@@ -860,6 +900,7 @@ def sync(use_cache: bool, limit: int = 0, skip_avatars: bool = False) -> dict[st
     """跑完整条出场率流水线并返回 counts；异常直接抛出，由调用方写失败状态。"""
     seasons = load_seasons(use_cache, limit)
     roster = load_roster(use_cache)
+    recruit = load_recruit(use_cache)
     lookup, _ = load_raid_lookup(use_cache)
     released = release_dates()
 
@@ -889,6 +930,7 @@ def sync(use_cache: bool, limit: int = 0, skip_avatars: bool = False) -> dict[st
         snapshot=snapshot,
         roster=roster,
         released=released,
+        recruit=recruit,
         battles=battles,
     )
     if not skip_avatars:

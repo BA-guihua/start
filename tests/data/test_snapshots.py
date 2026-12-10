@@ -137,3 +137,15 @@ def test_出场率最高排名参考():
                         assert student_id in ids, f"{path.name} 的 {kind} 队伍含未知学生 {student_id}"
     assert with_refs > 0, "没有任何场次带最高排名参考"
     assert with_refs / total > 0.5, f"带参考的场次太少：{with_refs}/{total}"
+
+
+def test_目录带招募类型():
+    """招募类型来自第三方表：缺列时流水线会退化，这里拦住「整列空掉」的情况。"""
+    catalog = load("usage-catalog.json")
+    allowed = {"常驻", "限定", "活动赠送", "FES限定", ""}
+    students = catalog["students"]
+    for student in students:
+        assert "recruit" in student, f"{student['name']} 缺少招募类型字段"
+        assert student["recruit"] in allowed, f"{student['name']} 的招募类型异常：{student['recruit']}"
+    known = sum(1 for student in students if student["recruit"])
+    assert known >= len(students) * 0.9, f"招募类型缺失过多：{known}/{len(students)}"
