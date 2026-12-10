@@ -56,6 +56,14 @@ const RANK_EMPTY = 'FFC3D2E2';
 const BAR_COLOR = 'FF00C29C';
 const NOTE_AUTHOR = '就业统计生成器';
 
+/** 数据条扩展（Excel 2010+）所需的名字空间与固定 URI，取自参考工作簿。 */
+const X14_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+const XM_NS = 'http://schemas.microsoft.com/office/excel/2006/main';
+const X14_EXT_URI = '{78C0D931-6437-407d-A8EE-F0AAD7539E65}';
+const DATA_BAR_EXT_URI = '{B025F937-C7B1-47D3-B67F-A62EFF666E3E}';
+/** 单个 dataValidation 的 sqref 属性长度上限，超出就拆成多条。 */
+const SQREF_LIMIT = 3000;
+
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 
 export function escapeXml(value) {
@@ -309,17 +317,35 @@ function createStyleEditor(stylesXml) {
   return { styleFor, styleForCell, serialize };
 }
 
-function insertAfterMergeCells(sheetXml, fragment) {
+function insertAfterMergeBlocks(sheetXml, fragment) {
   if (!fragment) return sheetXml;
-  const anchor = sheetXml.indexOf('</mergeCells>');
-  if (anchor >= 0) {
-    const at = anchor + '</mergeCells>'.length;
+  // 条件格式 / 数据验证要落在 mergeCells 与 phoneticPr 之后、pageMargins 之前。
+  for (const anchor of [/<\/phoneticPr>|<phoneticPr\b[^>]*\/>/, /<\/mergeCells>/]) {
+    const found = anchor.exec(sheetXml);
+    if (!found) continue;
+    const at = found.index + found[0].length;
     return sheetXml.slice(0, at) + fragment + sheetXml.slice(at);
   }
   const fallback = sheetXml.indexOf('</sheetData>');
   if (fallback < 0) throw Error('Excel 模板工作表结构损坏。');
   const at = fallback + '</sheetData>'.length;
   return sheetXml.slice(0, at) + fragment + sheetXml.slice(at);
+}
+
+/** 数据条扩展统一挂在工作表末尾的 extLst（必须是 worksheet 的最后一个子元素）。 */
+function appendExtLst(sheetXml, extensions) {
+  if (!extensions.length) return sheetXml;
+  const block = `<ext uri="${X14_EXT_URI}" xmlns:x14="${X14_NS}">`
+    + `<x14:conditionalFormattings>${extensions.join('')}</x14:conditionalFormattings></ext>`;
+  const end = sheetXml.lastIndexOf('</worksheet>');
+  if (end < 0) throw Error('Excel 模板工作表结构损坏。');
+  const head = sheetXml.slice(0, end);
+  // cfRule 里的 extLst 不是根级扩展，只能认「紧邻 </worksheet> 的那个」。
+  if (head.trimEnd().endsWith('</extLst>')) {
+    const close = head.lastIndexOf('</extLst>');
+    return head.slice(0, close) + block + head.slice(close) + sheetXml.slice(end);
+  }
+  return `${head}<extLst>${block}</extLst>${sheetXml.slice(end)}`;
 }
 
 function replaceDimension(sheetXml, ref) {
@@ -330,11 +356,54 @@ function replaceDimension(sheetXml, ref) {
   return replaced;
 }
 
-function dataBarRule(ref, priority) {
+/** 数据条扩展的 GUID 由序号推出，保证同样输入产出同样字节。 */
+function dataBarGuid(index) {
+  const tail = index.toString(16).toUpperCase().padStart(12, '0');
+  return `{6D0B5C4A-8E3F-4A21-9B7C-${tail}}`;
+}
+
+function dataBarRule(ref, priority, id) {
   return `<conditionalFormatting sqref="${ref}"><cfRule type="dataBar" priority="${priority}">`
     + '<dataBar>'
     + '<cfvo type="num" val="0"/><cfvo type="num" val="1"/>'
-    + `<color rgb="${BAR_COLOR}"/></dataBar></cfRule></conditionalFormatting>`;
+    + `<color rgb="${BAR_COLOR}"/></dataBar>`
+    + `<extLst><ext uri="${DATA_BAR_EXT_URI}" xmlns:x14="${X14_NS}">`
+    + `<x14:id>${id}</x14:id></ext></extLst>`
+    + '</cfRule></conditionalFormatting>';
+}
+
+/** 与上面成对的 Excel 2010+ 定义：少了它新版本 Excel 会退回渐变数据条。 */
+function dataBarExtension(id, ref) {
+  return `<x14:conditionalFormatting xmlns:xm="${XM_NS}">`
+    + `<x14:cfRule type="dataBar" id="${id}">`
+    + '<x14:dataBar gradient="0" negativeBarColorSameAsPositive="1">'
+    + '<x14:cfvo type="num"><xm:f>0</xm:f></x14:cfvo>'
+    + '<x14:cfvo type="num"><xm:f>1</xm:f></x14:cfvo>'
+    + '<x14:axisColor auto="1"/>'
+    + '</x14:dataBar></x14:cfRule>'
+    + `<xm:sqref>${ref}</xm:sqref></x14:conditionalFormatting>`;
+}
+
+/**
+ * 百分比格限制在 0–100。errorStyle=information 表示只提示、不拦输入，
+ * 与参考工作簿一致；sqref 超长时拆成多条 dataValidation。
+ */
+function buildValidations(refs) {
+  if (!refs.length) return '';
+  const chunks = [];
+  let current = '';
+  for (const ref of refs) {
+    if (current && current.length + ref.length + 1 > SQREF_LIMIT) {
+      chunks.push(current);
+      current = '';
+    }
+    current = current ? `${current} ${ref}` : ref;
+  }
+  if (current) chunks.push(current);
+  const body = chunks.map((sqref) => '<dataValidation type="decimal" errorStyle="information"'
+    + ' allowBlank="1" showInputMessage="1" showErrorMessage="1"'
+    + ` sqref="${sqref}"><formula1>0</formula1><formula2>100</formula2></dataValidation>`);
+  return `<dataValidations count="${chunks.length}">${body.join('')}</dataValidations>`;
 }
 
 function firstRowOf(ref) {
@@ -374,8 +443,23 @@ export function buildMainSheet(sheetXml, students, styles) {
   const rows = [];
   const merges = [];
   const conditions = [];
+  const extensions = [];
+  const rateRefs = [];
   const notes = [];
   let priority = 1;
+
+  // 数据条要同时写老式 cfRule 和 x14 扩展，两边的 GUID 必须成对。
+  const addBar = (ref) => {
+    const id = dataBarGuid(extensions.length + 1);
+    conditions.push(dataBarRule(ref, priority, id));
+    extensions.push(dataBarExtension(id, ref));
+    priority += 1;
+  };
+  // 单独的比率格顺带登记 0–100 数据验证。
+  const addRate = (ref) => {
+    addBar(ref);
+    rateRefs.push(ref);
+  };
 
   const styleOfCell = (prototype, offset, column) => prototype[offset - 1]?.cells
     .find((cell) => cell.col === column)?.s;
@@ -461,7 +545,7 @@ export function buildMainSheet(sheetXml, students, styles) {
           const value = rate(metric);
           setCell(overridesFor(offset), left, value);
           if (value == null) continue;
-          conditions.push(dataBarRule(`${columnLetter(left)}${start + offset - 1}`, priority++));
+          addRate(`${columnLetter(left)}${start + offset - 1}`);
         }
 
         const bestArmor = panel.best && ARMOR_COLORS[panel.best.battle.armor];
@@ -500,12 +584,17 @@ export function buildMainSheet(sheetXml, students, styles) {
             armor ? styleFor(top, left, { fontColor: armor }) : undefined);
           setCell(header, left + 2, rate(detail.u));
           setCell(header, left + 4, rate(detail.p));
+          const valuesRow = start + top + 1;
           for (let offset = 0; offset < 5; offset += 1) {
             const value = rate(detail.s?.[offset]);
             setCell(values, left + offset, value);
             if (value == null) continue;
-            conditions.push(dataBarRule(`${columnLetter(left + offset)}${start + top + 1}`, priority++));
+            addBar(`${columnLetter(left + offset)}${valuesRow}`);
           }
+          // 明细占比整行限制在 0–100：一次覆盖四个面板，重复引用由 Set 去掉。
+          const first = columnLetter(LAYOUT.panelStart);
+          const last = columnLetter(LAYOUT.panelStart + 4 * LAYOUT.panelWidth - 1);
+          rateRefs.push(`${first}${valuesRow}:${last}${valuesRow}`);
         }
       });
     }
@@ -526,7 +615,11 @@ export function buildMainSheet(sheetXml, students, styles) {
   if (mergeBlock) {
     output = output.replace(mergeBlock[0], () => `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>`);
   }
-  output = insertAfterMergeCells(output, conditions.join(''));
+  output = insertAfterMergeBlocks(
+    output,
+    conditions.join('') + buildValidations([...new Set(rateRefs)]),
+  );
+  output = appendExtLst(output, extensions);
   output = replaceDimension(output, `A1:${columnLetter(LAYOUT.lastColumn)}${Math.max(students.length * LAYOUT.blockRows, LAYOUT.blockRows)}`);
   return { xml: output, notes };
 }

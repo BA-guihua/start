@@ -64,7 +64,7 @@ python scripts/extract_excel_layout.py <参考工作簿.xlsx>   # 抽取块级�
 python scripts/usage_excel_template.py                      # 重新生成模板
 ```
 
-模板只带样式与固定标签（正表 1 个有数据区块 + 1 个无数据区块，各 25 行；排名表两行表头 + 1 行样板），学生数据由浏览器端 `usage/excel/workbook.mjs` 回填。改布局时 `LAYOUT` 常量需与脚本里的常量保持一致。
+模板只带样式与固定标签（正表 1 个有数据区块 + 1 个无数据区块，各 25 行；排名表两行表头 + 1 行样板），学生数据由浏览器端 `usage/excel/workbook.mjs` 回填。改布局时 `LAYOUT` 常量需与脚本里的常量保持一致。数据条与百分比数据验证也在填充阶段按实际行数生成：数据条同时写老式 `cfRule` 与 Excel 2010 的 `x14` 扩展（GUID 成对，实心无渐变），比率格统一挂 `decimal 0–100` 验证。
 
 ## 部署
 

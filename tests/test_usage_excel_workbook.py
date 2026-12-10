@@ -7,8 +7,11 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
+import warnings
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -50,7 +53,7 @@ CHIPS = {
 
 
 @pytest.fixture(scope="session")
-def workbooks(tmp_path_factory):
+def workbook_paths(tmp_path_factory):
     node = shutil.which("node")
     if node is None:
         pytest.skip("需要 Node.js 才能生成工作簿")
@@ -64,12 +67,32 @@ def workbooks(tmp_path_factory):
     )
     if result.returncode != 0:
         raise AssertionError(f"生成工作簿失败：\n{result.stdout}\n{result.stderr}")
-    books = {}
+    paths = {}
     for name in ("default", "with-rules"):
         path = target / f"{name}.xlsx"
         assert path.exists(), f"缺少 {name}.xlsx"
-        books[name] = openpyxl.load_workbook(path)
-    return books
+        paths[name] = path
+    return paths
+
+
+@pytest.fixture(scope="session")
+def workbooks(workbook_paths):
+    with warnings.catch_warnings():
+        # openpyxl 不认识 x14 数据条扩展，读入时会丢弃并打警告；断言不依赖它。
+        warnings.simplefilter("ignore", UserWarning)
+        return {name: openpyxl.load_workbook(path) for name, path in workbook_paths.items()}
+
+
+def sheet_xml(path: Path, code_name: str) -> str:
+    """按 codeName 取工作表部件的原始 XML（openpyxl 会丢掉不认识的扩展）。"""
+    with zipfile.ZipFile(path) as archive:
+        for name in archive.namelist():
+            if not re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
+                continue
+            raw = archive.read(name).decode("utf-8")
+            if f'codeName="{code_name}"' in raw:
+                return raw
+    raise AssertionError(f"找不到 codeName={code_name} 的工作表部件")
 
 
 def block_start(index: int) -> int:
@@ -347,6 +370,53 @@ def test_data_bars_uniform(workbooks):
     assert bars["F8"] == BAR_COLOR
     # 明细表头的使用率格不再画数据条。
     assert "H14" not in bars
+
+
+# —— Excel 2010 扩展与数据验证 ——
+
+
+def test_data_bars_carry_x14_extension(workbook_paths):
+    main = sheet_xml(workbook_paths["default"], "正表")
+    rule_ids = re.findall(r'<cfRule type="dataBar"[^>]*>.*?<x14:id>([^<]+)</x14:id>', main, re.S)
+    ext_ids = re.findall(r'<x14:cfRule type="dataBar" id="([^"]+)"', main)
+    assert len(rule_ids) == 148
+    assert ext_ids == rule_ids, "扩展定义要与老式规则一一对应"
+    assert len(set(rule_ids)) == len(rule_ids), "GUID 不能重复"
+    # 实心数据条靠 gradient="0"。
+    assert len(re.findall(r'<x14:dataBar\b[^>]*gradient="0"', main)) == 148
+    # 扩展必须挂在工作表末尾，extLst 是最后一个子元素。
+    assert "<extLst><ext uri=\"{78C0D931-6437-407d-A8EE-F0AAD7539E65}\"" in main
+    assert main.rstrip().endswith("</extLst></worksheet>")
+    assert main.index("<conditionalFormatting sqref") < main.index("<dataValidations")
+    assert main.index("<phoneticPr") < main.index("<conditionalFormatting sqref")
+
+
+def test_rate_cells_have_decimal_validation(workbooks):
+    ws = workbooks["default"]["正表"]
+    validations = ws.data_validations.dataValidation
+    assert validations, "比率格应带 0–100 数据验证"
+
+    refs = set()
+    for validation in validations:
+        assert validation.type == "decimal"
+        assert validation.errorStyle == "information", "填错只提示，不拦输入"
+        assert validation.allowBlank
+        assert (validation.formula1, validation.formula2) == ("0", "100")
+        assert str(validation.sqref)
+        refs |= set(str(validation.sqref).split())
+
+    # 平均 / 最高 / 自出三格；Lunatic 只出场一期时平均值留空，不该登记。
+    for ref in ("F8", "F10", "F12", "K10", "P8", "U12"):
+        assert ref in refs, f"缺少 {ref}"
+    assert "K8" not in refs
+    # 明细占比整行覆盖四个面板。
+    for row in (16, 19, 22):
+        assert f"F{row}:Y{row}" in refs, f"缺少 F{row}:Y{row}"
+    # 单格验证都落在真正写了比率的单元格上。
+    for ref in refs:
+        if ":" in ref:
+            continue
+        assert isinstance(ws[ref].value, float), f"{ref} 不是比率格"
 
 
 # —— 特殊规则 ——

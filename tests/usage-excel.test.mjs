@@ -398,6 +398,93 @@ test('数据条统一为薄荷绿，不再按 100% 变色', async () => {
   assert.doesNotMatch(main, /<conditionalFormatting sqref="H14"/);
 });
 
+test('数据条同时写入 Excel 2010 扩展，两份定义按 GUID 配对', async () => {
+  const { bytes } = await build();
+  const zip = await JSZip.loadAsync(bytes);
+  const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
+
+  const ruleIds = [...main.matchAll(
+    /<cfRule type="dataBar"[^>]*>[\s\S]*?<x14:id>([^<]+)<\/x14:id>/g,
+  )].map((match) => match[1]);
+  const extIds = [...main.matchAll(/<x14:cfRule type="dataBar" id="([^"]+)"/g)]
+    .map((match) => match[1]);
+  assert.equal(ruleIds.length, 148);
+  assert.deepEqual(extIds, ruleIds, '扩展定义的顺序与 GUID 必须跟老式规则一一对应');
+  assert.equal(new Set(ruleIds).size, ruleIds.length, 'GUID 不能重复');
+  for (const id of ruleIds) {
+    assert.match(id, /^\{[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}\}$/);
+  }
+
+  // 实心数据条靠 gradient="0"，缺了它新版 Excel 会退回渐变。
+  const bars = [...main.matchAll(/<x14:dataBar\b[^>]*>/g)].map((match) => match[0]);
+  assert.equal(bars.length, 148);
+  for (const bar of bars) assert.match(bar, /gradient="0"/);
+
+  // 扩展要挂在工作表末尾的 extLst，且 extLst 必须是最后一个子元素。
+  assert.match(main, /<extLst><ext uri="\{78C0D931-6437-407d-A8EE-F0AAD7539E65\}"/);
+  assert.ok(main.trimEnd().endsWith('</extLst></worksheet>'), 'extLst 必须在 worksheet 末尾');
+  assert.match(main, /<x14:conditionalFormattings><x14:conditionalFormatting /);
+});
+
+test('比率格写入 0–100 数据验证', async () => {
+  const { bytes } = await build();
+  const zip = await JSZip.loadAsync(bytes);
+  const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
+
+  const count = Number(/<dataValidations count="(\d+)">/.exec(main)[1]);
+  const elements = [...main.matchAll(/<dataValidation\b[^>]*>[\s\S]*?<\/dataValidation>/g)]
+    .map((match) => match[0]);
+  assert.equal(elements.length, count);
+
+  const refs = new Set();
+  for (const element of elements) {
+    assert.match(element, /type="decimal"/);
+    assert.match(element, /errorStyle="information"/, '填错只提示，不拦输入');
+    assert.match(element, /allowBlank="1"/);
+    assert.match(element, /<formula1>0<\/formula1><formula2>100<\/formula2>/);
+    const sqref = /sqref="([^"]*)"/.exec(element)[1];
+    assert.ok(sqref.length <= 3000, 'sqref 过长的部分要拆到下一组');
+    for (const ref of sqref.split(' ')) refs.add(ref);
+  }
+
+  // 平均 / 最高 / 自出三格按面板左列逐个登记，明细占比整行覆盖四个面板。
+  // 爱露的 Lunatic 只出场一期，平均值留空，所以 K8 不该有验证。
+  for (const ref of ['F8', 'F10', 'F12', 'K10', 'P8', 'P10', 'U8', 'U12']) {
+    assert.ok(refs.has(ref), `缺少 ${ref}`);
+  }
+  assert.ok(!refs.has('K8'), '空白的平均格不登记验证');
+  for (const row of [16, 19, 22]) assert.ok(refs.has(`F${row}:Y${row}`), `缺少 F${row}:Y${row}`);
+  // 完全没有数据的分段不登记。
+  assert.ok(!refs.has('K58'), '铃美的一档以外分段没有数据');
+  // 数据验证排在条件格式之后。
+  assert.ok(main.indexOf('<dataValidations') > main.indexOf('<conditionalFormatting sqref'));
+});
+
+test('学生多到验证引用超长时拆成多条 dataValidation', async () => {
+  const base = await calculate();
+  // 100 个学生：引用总长会越过 3000 字符上限。
+  const many = Array.from({ length: 20 }, () => base).flat();
+  const { bytes } = await build([], many);
+  const zip = await JSZip.loadAsync(bytes);
+  const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
+
+  const count = Number(/<dataValidations count="(\d+)">/.exec(main)[1]);
+  const elements = [...main.matchAll(/<dataValidation\b[^>]*>[\s\S]*?<\/dataValidation>/g)]
+    .map((match) => match[0]);
+  assert.equal(elements.length, count);
+  assert.ok(count > 1, '超长 sqref 要拆分');
+
+  const refs = new Set();
+  for (const element of elements) {
+    const sqref = /sqref="([^"]*)"/.exec(element)[1];
+    assert.ok(sqref.length <= 3000, `sqref 过长：${sqref.length}`);
+    for (const ref of sqref.split(' ')) refs.add(ref);
+  }
+  // 第 10 块开始的引用仍被覆盖（区块首行 226，平均值在 +8 行）。
+  assert.ok(refs.has('F233'), '第 10 个学生的平均使用率也要登记');
+  assert.ok(refs.has('F241:Y241'));
+});
+
 test('正表按名次回填专属字体色', async () => {
   const { bytes } = await build();
   const zip = await JSZip.loadAsync(bytes);
