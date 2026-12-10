@@ -6,5 +6,6 @@ venv/
 node_modules/
 .cache/
 tmp/
+.workbuddy/
 .DS_Store
 Thumbs.db
