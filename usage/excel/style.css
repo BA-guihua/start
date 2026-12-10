@@ -1,18 +1,9 @@
 /* ===== 蔚蓝档案 · 就业统计生成器 ===== */
+/* 共用配色见 ../tokens.css，这里只放本页专属变量。 */
 :root {
-  --panel: #ffffff;
-  --ink: #13294a;
-  --ink-2: #5a7391;
-  --ink-3: #8ba1bb;
-  --line: #e3ecf6;
-  --blue: #2f6fb5;
-  --blue-d: #1b4b8a;
-  --blue-l: #dbeaf9;
   --warn-bg: #fff4e5;
   --warn-ink: #8a4b12;
   --error: #b3261e;
-  --shadow: 0 10px 30px rgba(22, 64, 112, .09), 0 2px 6px rgba(22, 64, 112, .05);
-  --radius: 16px;
 }
 
 body {

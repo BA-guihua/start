@@ -1,21 +1,12 @@
 /* ===== 蔚蓝档案 · 学生出场率查询 ===== */
+/* 共用配色见 tokens.css，这里只放本页专属变量。 */
 :root {
   --bg-1: #e9f1fb;
   --bg-2: #f7fbff;
-  --panel: #ffffff;
-  --ink: #13294a;
-  --ink-2: #5a7391;
-  --ink-3: #8ba1bb;
-  --line: #e3ecf6;
   --line-2: #eef4fa;
-  --blue: #2f6fb5;
-  --blue-d: #1b4b8a;
-  --blue-l: #dbeaf9;
   --ga: #c97b2c;
   --ga-l: #fbf0e2;
   --ok: #2f9e6e;
-  --shadow: 0 10px 30px rgba(22, 64, 112, .09), 0 2px 6px rgba(22, 64, 112, .05);
-  --radius: 16px;
   --c0: #c8d3e0; /* 未开专 */
   --c1: #93bfe6; /* S1 */
   --c2: #5f9bd4; /* S2 */
