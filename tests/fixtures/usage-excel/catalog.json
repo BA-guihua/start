@@ -11,31 +11,46 @@
       "id": 10000,
       "name": "爱露",
       "order": 1,
-      "released": "2021-11-17"
+      "released": "2021-11-17",
+      "recruit": "常驻",
+      "role": "输出",
+      "type": "爆发"
     },
     {
       "id": 10001,
       "name": "霞",
       "order": 2,
-      "released": "2022-01-19"
+      "released": "2022-01-19",
+      "recruit": "限定",
+      "role": "辅助",
+      "type": "神秘"
     },
     {
       "id": 10002,
       "name": "铃美",
       "order": 3,
-      "released": "2022-06-22"
+      "released": "2022-06-22",
+      "recruit": "活动赠送",
+      "role": "治疗",
+      "type": "贯穿"
     },
     {
       "id": 10003,
       "name": "日和",
       "order": 4,
-      "released": "2022-09-21"
+      "released": "2022-09-21",
+      "recruit": "FES限定",
+      "role": "坦克",
+      "type": "爆发"
     },
     {
       "id": 10004,
       "name": "日奈",
       "order": 5,
-      "released": "2023-01-18"
+      "released": "2023-01-18",
+      "recruit": "常驻",
+      "role": "输出",
+      "type": "神秘"
     }
   ],
   "battles": [

@@ -103,7 +103,8 @@ test('同一分段只出场一期时平均值留空', async () => {
   const results = await calculate();
   assert.deepEqual(panel(byId(results, 10000), 'Lunatic难度').metrics, [1, null, 30, 6]);
   assert.deepEqual(panel(byId(results, 10002), '1-20000名').metrics, [1, null, 25, 10]);
-  assert.deepEqual(panel(byId(results, 10002), '1-1000名').metrics, [null, null, null, null]);
+  // 完全没出场的分段：次数写 0（表格照写 0），其余留空。
+  assert.deepEqual(panel(byId(results, 10002), '1-1000名').metrics, [0, null, null, null]);
 });
 
 test('平均值、最高使用率与最高自出率', async () => {
@@ -125,16 +126,34 @@ test('各指标单独排名，空值不参与排名，并列同名次', async ()
   const two = byId(results, 10001);
   const five = byId(results, 10004);
 
-  assert.deepEqual(panel(one, '1-20000名').ranks, [[2, 5], [3, 4], [3, 5], [1, 5]]);
-  assert.deepEqual(panel(two, '1-20000名').ranks, [[3, 5], [2, 4], [2, 5], [3, 5]]);
-  assert.deepEqual(panel(three, '1-20000名').ranks, [[3, 5], [1, 4], [1, 5], [1, 5]]);
-  assert.deepEqual(panel(five, '1-20000名').ranks, [[1, 5], [4, 4], [4, 5], [4, 5]]);
-  assert.deepEqual(panel(byId(results, 10002), '1-20000名').ranks, [[5, 5], null, [4, 5], [4, 5]]);
+  assert.deepEqual(panel(one, '1-20000名').ranks, [[2, 5], [3, 4], [3, 4], [1, 4]]);
+  assert.deepEqual(panel(two, '1-20000名').ranks, [[3, 5], [2, 4], [2, 4], [3, 4]]);
+  assert.deepEqual(panel(three, '1-20000名').ranks, [[3, 5], [1, 4], [1, 4], [1, 4]]);
+  assert.deepEqual(panel(five, '1-20000名').ranks, [[1, 5], [4, 4], [4, 4], [4, 4]]);
+  assert.deepEqual(panel(byId(results, 10002), '1-20000名').ranks, [[5, 5], null, [4, 4], [4, 4]]);
 
-  // Lunatic 只有两人有数据，平均值全部留空。
-  assert.deepEqual(panel(one, 'Lunatic难度').ranks, [[1, 2], null, [2, 2], [2, 2]]);
-  assert.deepEqual(panel(two, 'Lunatic难度').ranks, [[1, 2], null, [1, 2], [1, 2]]);
-  assert.deepEqual(panel(one, '1-100名').ranks, [[1, 3], [3, 3], [3, 3], [3, 3]]);
+  // Lunatic 只有两人有数据，且次数都是 1：并列第一，分母取末位名次（1）。
+  assert.deepEqual(panel(one, 'Lunatic难度').ranks, [[1, 1], null, [2, 2], [2, 2]]);
+  assert.deepEqual(panel(two, 'Lunatic难度').ranks, [[1, 1], null, [1, 2], [1, 2]]);
+  assert.deepEqual(panel(one, '1-100名').ranks, [[1, 1], [3, 3], [3, 3], [3, 3]]);
+});
+
+test('名次分母是该列的末位名次，而不是参评人数', () => {
+  // 三次数的取值 3/3/1 → 名次 1/1/3：末位名次 3，参评人数也是 3；
+  // 取值 3/1/1 → 名次 1/2/2：末位名次 2，参评人数 3。
+  const make = (values) => values.map((value) => ({
+    panels: BRACKETS.map((_, bracket) => ({
+      metrics: bracket === 0 ? [value, null, null, null] : [0, null, null, null],
+      ranks: [null, null, null, null],
+    })),
+  }));
+  const tied = rankStudents(make([3, 1, 1]));
+  assert.deepEqual(tied.map((result) => result.panels[0].ranks[0]), [[1, 2], [2, 2], [2, 2]]);
+  const spread = rankStudents(make([3, 2, 1]));
+  assert.deepEqual(spread.map((result) => result.panels[0].ranks[0]), [[1, 3], [2, 3], [3, 3]]);
+  // 次数为 0 表示未参评，不占名次。
+  const idle = rankStudents(make([3, 0, 1]));
+  assert.deepEqual(idle.map((result) => result.panels[0].ranks[0]), [[1, 2], null, [2, 2]]);
 });
 
 test('特殊规则让不足 20% 的场次参与统计，并懒加载完整明细', async () => {
@@ -142,7 +161,7 @@ test('特殊规则让不足 20% 的场次参与统计，并懒加载完整明细
   const results = await calculate([RULES[0]], { onLoadFull: (year) => years.push(year) });
   const target = panel(byId(results, 10000), '1-1000名');
   assert.deepEqual(years, ['2024']);
-  assert.deepEqual(target.metrics, [3, 21.33, 25, 15]);
+  assert.deepEqual(target.metrics, [3, 21.3333, 25, 15]);
   assert.deepEqual(target.details.map((detail) => detail.battle.k),
     ['JP/20240301.db|', 'JP/20240401.db|', 'JP/20240801.db|Elastic']);
   const row = byId(results, 10000).raidRows.find((item) => item.battle.db === 'JP/20240801.db');
@@ -247,8 +266,15 @@ test('buildStudent 忽略分母为 0 的分段记录', () => {
   const battle = model.battleByKey.get('JP/20240301.db|');
   const entries = buildEntries([{ k: battle.k, br: [{ b: '1-20000名', u: 80, o: 10, p: 12, d: 0, s: [0, 0, 0, 0, 0] }] }], model.battleByKey);
   const result = buildStudent(model.students[0], entries);
-  assert.deepEqual(result.panels[0].metrics, [null, null, null, null]);
+  assert.deepEqual(result.panels[0].metrics, [0, null, null, null]);
   assert.equal(result.raidRows.length, 0);
+});
+
+test('学生的招募类型随统计结果透传', async () => {
+  const results = await calculate();
+  assert.deepEqual(results.map((result) => result.recruit), ['常驻', '限定', '活动赠送', 'FES限定', '常驻']);
+  const unknown = buildStudent({ ...model.students[0], recruit: undefined }, new Map());
+  assert.equal(unknown.recruit, '', '缺少招募类型时退化为空串');
 });
 
 test('rankStudents 不改动没有数据的分段', () => {
@@ -266,8 +292,10 @@ test('entryKey 与列号换算', () => {
 
 // —— 工作簿 ——
 
-async function build(rules = []) {
-  const results = await calculate(rules);
+const BLOCK = LAYOUT.blockRows;
+
+async function build(rules = [], students = null) {
+  const results = students ?? await calculate(rules);
   const template = await readFile(templatePath);
   const bytes = await buildWorkbook({ template, students: results, JSZip });
   return { results, bytes };
@@ -285,25 +313,50 @@ test('生成的工作簿是合法 zip 且包含正表与排名两个工作表', 
 
   const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
   const rank = await zip.file('xl/worksheets/sheet2.xml').async('string');
-  assert.equal((main.match(/<row\b/g) ?? []).length, 5 * LAYOUT.blockRows);
-  const dataRows = [...rank.matchAll(/<row r="(\d+)"/g)].map((match) => Number(match[1])).filter((n) => n >= 11);
-  assert.deepEqual(dataRows, [11, 12, 13, 14, 15]);
-  assert.match(main, /<dimension ref="A1:Y100"\/>/);
-  assert.match(rank, /<dimension ref="A1:S15"\/>/);
-  assert.match(rank, /<autoFilter ref="A10:S15"\/>/);
-  assert.match(book, /_xlnm\.Print_Area[^>]*>'排名'!\$A\$1:\$S\$15/);
+  assert.equal((main.match(/<row\b/g) ?? []).length, 5 * BLOCK);
+  assert.match(main, /<dimension ref="A1:Z125"\/>/);
+  const dataRows = [...rank.matchAll(/<row r="(\d+)"/g)].map((match) => Number(match[1])).filter((n) => n >= 3);
+  assert.deepEqual(dataRows, [3, 4, 5, 6, 7]);
+  assert.match(rank, /<dimension ref="A1:S7"\/>/);
+  assert.match(rank, /<autoFilter ref="A2:S7"/);
+  assert.match(rank, /<sortState ref="A3:S7"><sortCondition ref="A2:A7"\/><\/sortState>/);
 });
 
-test('正表保留模板标签，并写入姓名、实装日与名次', async () => {
+test('正表保留模板标签，并写入类型 chip、姓名、实装日与定位', async () => {
   const { bytes } = await build();
   const zip = await JSZip.loadAsync(bytes);
   const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
-  assert.match(main, /<t[^>]*>一档 · 前 20,000 名<\/t>/);
-  assert.match(main, /<t[^>]*>出场次数<\/t>/);
-  assert.match(main, /<t[^>]*>未开专<\/t>/);
+  for (const label of [
+    'Ⅰ 一档', 'Ⅱ Lunatic', 'Ⅲ 前1000名', 'Ⅳ 前100名',
+    '一档出场次数', 'Lunatic攻略次数', '出场当期平均使用率',
+    '最高一档使用率', '最高Lunatic使用率', '最高一档自出率', '最佳时刻',
+    '一档使用率', '自出占比', '未开专', 'S4',
+  ]) {
+    assert.match(main, new RegExp(`<t[^>]*>${label}</t>`), `缺少标签 ${label}`);
+  }
+  for (const chip of ['常驻', '限定', '活动赠送', 'FES限定']) {
+    assert.match(main, new RegExp(`<t[^>]*>${chip}</t>`), `缺少类型 ${chip}`);
+  }
   assert.match(main, /<t xml:space="preserve">爱露<\/t>/);
   assert.match(main, /<t xml:space="preserve">2021\/11\/17实装<\/t>/);
-  assert.match(main, /<t xml:space="preserve">#1\/5<\/t>/);
+  assert.match(main, /<t xml:space="preserve">输出<\/t>/);
+  assert.match(main, /<t xml:space="preserve">#2\/5<\/t>/);
+});
+
+test('没有出场记录的学生套用无数据区块', async () => {
+  const results = await calculate();
+  const idle = buildStudent(
+    { id: 10009, name: '未实装', released: '2026-05-01', role: '输出', recruit: '限定' },
+    new Map(),
+  );
+  const { bytes } = await build([], [results[0], idle]);
+  const zip = await JSZip.loadAsync(bytes);
+  const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  assert.match(main, /<dimension ref="A1:Z50"\/>/, '两个学生 = 两个 25 行区块');
+  assert.match(main, /<t xml:space="preserve">未实装<\/t>/);
+  // 模板里的占位说明只有无数据区块带，误用有数据区块会丢成 0 处。
+  assert.equal((main.match(/数据正在收集中……/g) ?? []).length, 1);
+  assert.equal((main.match(/该学生实装时间太短/g) ?? []).length, 1);
 });
 
 test('溢出的就业场次写入批注与 VML 形状', async () => {
@@ -311,32 +364,59 @@ test('溢出的就业场次写入批注与 VML 形状', async () => {
   const zip = await JSZip.loadAsync(bytes);
   const comments = await zip.file('xl/comments/comment1.xml').async('string');
   const vml = await zip.file('xl/drawings/commentsDrawing1.vml').async('string');
-  assert.match(comments, /<comment ref="A98"/);
+  // 日奈 13 期：前 12 行上表，第 13 期进批注。
+  assert.match(comments, /<comment ref="A122"/);
   assert.match(comments, /S13野外切赛德/);
   assert.equal((comments.match(/<comment /g) ?? []).length, 1);
   assert.equal((vml.match(/<ns1:shape /g) ?? []).length, 1);
-  assert.match(vml, /<ns2:Row>97<\/ns2:Row>/);
+  assert.match(vml, /<ns2:Row>121<\/ns2:Row>/);
 });
 
-test('使用率超过 100% 的数据条显示为红色', async () => {
+test('列表用满 12 行时不再合并溢出提示格', async () => {
   const { bytes } = await build();
   const zip = await JSZip.loadAsync(bytes);
   const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
-  const red = [...main.matchAll(/<conditionalFormatting sqref="([^"]+)"><cfRule type="dataBar" priority="\d+"><dataBar[^>]*><cfvo[^>]*\/><cfvo[^>]*\/><color rgb="(FFFF0000|FF638EC6)"/g)];
-  const redRefs = red.filter((match) => match[2] === 'FFFF0000').map((match) => match[1]).sort();
-  assert.deepEqual(redRefs, ['H69', 'I63', 'I64', 'W69', 'X64']);
-  assert.ok(red.length > 50, '其余数据条保持默认颜色');
+  const merges = [...main.matchAll(/<mergeCell ref="([^"]+)"\/>/g)].map((match) => match[1]);
+  assert.ok(!merges.includes('A122:E122'), '第 12 行是数据，不能与溢出提示格合并');
+  assert.ok(merges.includes('A22:E22'), '列表不足 12 行的块保留该合并');
+  // 标准块 59 个合并，日奈那一块 58 个。
+  assert.equal(merges.length, 59 * 4 + 58);
 });
 
-test('正表按名次回填前四名专属字体色', async () => {
+test('数据条统一为薄荷绿，不再按 100% 变色', async () => {
+  const { bytes } = await build();
+  const zip = await JSZip.loadAsync(bytes);
+  const main = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  const rules = [...main.matchAll(/<cfRule type="dataBar"[^>]*><dataBar>(.*?)<\/dataBar>/g)];
+  assert.ok(rules.length > 100, '比率格与练度占比格都带数据条');
+  for (const match of rules) {
+    assert.match(match[1], /<color rgb="FF00C29C"\/>/);
+    assert.match(match[1], /<cfvo type="num" val="0"\/><cfvo type="num" val="1"\/>/);
+  }
+  assert.doesNotMatch(main, /<dataBar showValue/, '不再写 showValue / minLength / maxLength');
+  // 明细表头的使用率格不再画数据条（数值行才画）。
+  assert.doesNotMatch(main, /<conditionalFormatting sqref="H14"/);
+});
+
+test('正表按名次回填专属字体色', async () => {
   const { bytes } = await build();
   const zip = await JSZip.loadAsync(bytes);
   const styles = await zip.file('xl/styles.xml').async('string');
-  for (const rgb of ['FFFF00F0', 'FFFF0000', 'FFFF6F00', 'FF184E32']) {
+  for (const rgb of ['FFFF00E6', 'FFFF0000', 'FFF88825', 'FF277C4F']) {
     assert.match(styles, new RegExp(`<color rgb="${rgb}"\\s*/>`));
   }
   const fonts = /<fonts count="(\d+)">/.exec(styles);
-  assert.ok(Number(fonts[1]) > 8, '追加了名次字体');
+  assert.ok(Number(fonts[1]) > 8, '追加了名次与类型字体');
+});
+
+test('排名表写类型、名次与「—」占位', async () => {
+  const { bytes } = await build();
+  const zip = await JSZip.loadAsync(bytes);
+  const rank = await zip.file('xl/worksheets/sheet2.xml').async('string');
+  for (const text of ['常驻', '限定', '赠送', 'FES']) {
+    assert.match(rank, new RegExp(`<t xml:space="preserve">${text}<\/t>`));
+  }
+  assert.match(rank, /<t xml:space="preserve">—<\/t>/);
 });
 
 test('缺少 JSZip 或统计结果时报错', async () => {

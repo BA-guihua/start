@@ -234,14 +234,15 @@ export function buildStudent(student, entries, rulesForStudent = new Map()) {
     appearances.sort(compareAppearances);
     const best = appearances[0] ?? null;
     const topOwn = pickTopOwn(appearances);
+    // 4 位小数与上游一致（显示仍按 0.00% 两位），避免名次被舍入误差打乱。
     const average = countedPeriods.size > 1 && rates.length
-      ? Number((rates.reduce((sum, value) => sum + value, 0) / rates.length).toFixed(2))
+      ? Number((rates.reduce((sum, value) => sum + value, 0) / rates.length).toFixed(4))
       : null;
 
     return {
       bracket,
       metrics: [
-        countedPeriods.size || null,
+        countedPeriods.size,
         average,
         best ? best.u : null,
         topOwn ? topOwn.o : null,
@@ -264,22 +265,32 @@ export function buildStudent(student, entries, rulesForStudent = new Map()) {
     released: student.released ?? '',
     type: student.type ?? '',
     role: student.role ?? '',
+    recruit: student.recruit ?? '',
     panels,
     raidRows,
   };
 }
 
-/** 各分段、各指标单独排名；空值不参与排名，并列取相同名次。 */
+/**
+ * 各分段、各指标单独排名；空值不参与排名，并列取相同名次。
+ * 分母取该列末位名次（并列时小于参评人数），与参考工作簿一致；
+ * 出场次数为 0 表示该期未参评，只有大于 0 才进名次池。
+ */
 export function rankStudents(results) {
   for (let b = 0; b < BRACKETS.length; b += 1) {
     for (let m = 0; m < 4; m += 1) {
-      const pool = results.map((result) => result.panels[b]).filter((panel) => panel.metrics[m] != null);
+      const pool = results
+        .map((result) => result.panels[b])
+        .filter((panel) => panel.metrics[m] != null && !(m === 0 && panel.metrics[m] === 0));
       const ordered = pool.map((panel) => panel.metrics[m]).sort((x, y) => y - x);
       const firstIndex = new Map();
+      let lastRank = 0;
       ordered.forEach((value, index) => {
-        if (!firstIndex.has(value)) firstIndex.set(value, index + 1);
+        if (firstIndex.has(value)) return;
+        firstIndex.set(value, index + 1);
+        lastRank = index + 1;
       });
-      for (const panel of pool) panel.ranks[m] = [firstIndex.get(panel.metrics[m]), pool.length];
+      for (const panel of pool) panel.ranks[m] = [firstIndex.get(panel.metrics[m]), lastRank];
     }
   }
   return results;
