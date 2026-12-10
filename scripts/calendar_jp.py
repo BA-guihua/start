@@ -1,5 +1,8 @@
 """日服日历数据流水线。
 
+文件名有意带 `_jp` 后缀：`scripts/` 会被加进 `sys.path`，若叫 `calendar.py`
+会遮蔽标准库的同名模块（urllib / email 会间接 import 它）。
+
 数据来源：
 - Yuzu Trends 排期 feed（TSV）：`https://yuzutrends.app/txt/en/schedule/jp.txt`
 - Yuzu Trends 赛季目录（TSV）：`https://yuzutrends.app/txt/raids/jp.txt`
@@ -18,17 +21,10 @@
 
 from __future__ import annotations
 
-import os
-import sys
-
-# 本文件与标准库 calendar 同名：作为脚本运行时自身目录排在 sys.path 首位，
-# 会遮蔽标准库（urllib / email 等会间接 import calendar）。先把自身目录移出去。
-_SELF_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path[:] = [item for item in sys.path if os.path.abspath(item or os.curdir) != _SELF_DIR]
-
 import json
 import re
 import shutil
+import sys
 import tempfile
 import unicodedata
 from collections import Counter
@@ -36,8 +32,19 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
-from urllib import error as urlerror
-from urllib import request
+
+from pipeline_common import (
+    PipelineError,
+    fetch_text,
+    make_status,
+    now_iso,
+    read_json,
+    read_status,
+    status_counts,
+    status_last_success,
+    write_json,
+    write_status,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
@@ -45,9 +52,9 @@ CALENDAR_FILE = "calendar.json"
 STATUS_FILE = "calendar-status.json"
 TMP_PREFIX = ".tmp-calendar-"
 
-USER_AGENT = "ba-nav-calendar-sync/1.0 (static site data pipeline; python-urllib)"
 TIMEOUT = 30
-RETRIES = 2
+RETRIES = 3
+ACCEPT = "text/plain, application/json;q=0.9, */*;q=0.8"
 
 SCHEDULE_URL = "https://yuzutrends.app/txt/en/schedule/jp.txt"
 RAIDS_URL = "https://yuzutrends.app/txt/raids/jp.txt"
@@ -753,32 +760,12 @@ def validate_entries(
 # ---------------------------------------------------------------------------
 
 
-def fetch_text(url: str) -> str:
-    last: Exception | None = None
-    for _ in range(RETRIES + 1):
-        try:
-            req = request.Request(
-                url,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Accept": "text/plain, application/json;q=0.9, */*;q=0.8",
-                },
-            )
-            with request.urlopen(req, timeout=TIMEOUT) as response:  # noqa: S310 - 固定 https 上游
-                return response.read().decode("utf-8")
-        except (urlerror.URLError, TimeoutError, OSError) as exc:
-            last = exc
-    raise PipelineError(f"抓取失败 {url}：{last}")
+def fetch_source(url: str) -> str:
+    """按日历需要的 Accept 头抓取文本（UA、超时与重试由 pipeline_common 统一）。"""
+    return fetch_text(url, timeout=TIMEOUT, retries=RETRIES, accept=ACCEPT)
 
 
-def fetch_json(url: str) -> Any:
-    try:
-        return json.loads(fetch_text(url))
-    except json.JSONDecodeError as exc:
-        raise PipelineError(f"JSON 解析失败 {url}：{exc}") from exc
-
-
-def collect_sources(fetcher: Callable[[str], str] = fetch_text) -> dict[str, Any]:
+def collect_sources(fetcher: Callable[[str], str] = fetch_source) -> dict[str, Any]:
     """抓取全部上游原始数据（纯文本与已解析 JSON）。"""
     sources: dict[str, Any] = {
         "schedule": fetcher(SCHEDULE_URL),
@@ -790,16 +777,20 @@ def collect_sources(fetcher: Callable[[str], str] = fetch_text) -> dict[str, Any
         ("raids_cn", "raids"),
         ("events", "events"),
     ):
-        try:
-            sources[key] = json.loads(fetcher(SCHALEDB_URL.format(lang="cn", name=name)))
-        except json.JSONDecodeError as exc:
-            raise PipelineError(f"SchaleDB {name} JSON 解析失败：{exc}") from exc
+        sources[key] = _load_json(fetcher, SCHALEDB_URL.format(lang="cn", name=name), f"SchaleDB {name}")
     # 英文首领名是可选项：拿不到就退化为只按开赛时间 / 赛季号匹配。
     try:
-        sources["raids_en"] = json.loads(fetcher(SCHALEDB_URL.format(lang="en", name="raids")))
-    except (PipelineError, json.JSONDecodeError):
+        sources["raids_en"] = _load_json(fetcher, SCHALEDB_URL.format(lang="en", name="raids"), "SchaleDB en/raids")
+    except PipelineError:
         sources["raids_en"] = None
     return sources
+
+
+def _load_json(fetcher: Callable[[str], str], url: str, label: str) -> Any:
+    try:
+        return json.loads(fetcher(url))
+    except json.JSONDecodeError as exc:
+        raise PipelineError(f"{label} JSON 解析失败：{exc}") from exc
 
 
 def build_payload(sources: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
@@ -842,18 +833,6 @@ def build_payload(sources: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str,
 # ---------------------------------------------------------------------------
 
 
-def read_status(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def dump_json(payload: Any) -> bytes:
-    return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-
-
 def _clear_stale_tmp(data_dir: Path) -> None:
     for item in data_dir.glob(f"{TMP_PREFIX}*"):
         if item.is_dir():
@@ -870,47 +849,23 @@ def write_snapshot(data_dir: Path, payload: dict[str, Any], status: dict[str, An
     try:
         calendar_tmp = tmp_dir / CALENDAR_FILE
         status_tmp = tmp_dir / STATUS_FILE
-        calendar_tmp.write_bytes(dump_json(payload))
-        status_tmp.write_bytes(dump_json(status))
-        written = json.loads(calendar_tmp.read_text(encoding="utf-8"))
+        write_json(calendar_tmp, payload)
+        write_json(status_tmp, status)
+        written = read_json(calendar_tmp, {})
         if not isinstance(written, dict) or not written.get("entries"):
             raise PipelineError("回读校验失败：生成的快照为空")
         validate_entries(written["entries"])
-        os.replace(calendar_tmp, data_dir / CALENDAR_FILE)
-        os.replace(status_tmp, data_dir / STATUS_FILE)
+        calendar_tmp.replace(data_dir / CALENDAR_FILE)
+        status_tmp.replace(data_dir / STATUS_FILE)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def write_status(data_dir: Path, status: dict[str, Any]) -> None:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    target = data_dir / STATUS_FILE
-    tmp = data_dir / f"{TMP_PREFIX}{STATUS_FILE}"
-    tmp.write_bytes(dump_json(status))
-    os.replace(tmp, target)
-
-
-def make_status(
-    *,
-    attempted: str,
-    ok: bool,
-    error: str | None,
-    last_success: str | None,
-    counts: Mapping[str, int],
-) -> dict[str, Any]:
-    return {
-        "attempted": attempted,
-        "last_success": last_success,
-        "ok": ok,
-        "error": error,
-        "counts": {str(key): int(value) for key, value in counts.items()},
-    }
-
-
-def run(data_dir: Path = DATA_DIR, fetcher: Callable[[str], str] = fetch_text) -> int:
+def run(data_dir: Path = DATA_DIR, fetcher: Callable[[str], str] = fetch_source) -> int:
     attempted = now_iso()
-    previous = read_status(data_dir / STATUS_FILE)
-    last_success = previous.get("last_success") if isinstance(previous.get("last_success"), str) else None
+    status_path = data_dir / STATUS_FILE
+    previous = read_status(status_path)
+    last_success = status_last_success(previous)
     try:
         payload, counts = build_payload(collect_sources(fetcher))
         status = make_status(
@@ -922,16 +877,15 @@ def run(data_dir: Path = DATA_DIR, fetcher: Callable[[str], str] = fetch_text) -
         )
         write_snapshot(data_dir, payload, status)
     except Exception as exc:  # noqa: BLE001 - 任何失败都只更新 status
-        previous_counts = previous.get("counts")
         status = make_status(
             attempted=attempted,
             ok=False,
             error=f"{type(exc).__name__}: {exc}",
             last_success=last_success,
-            counts=previous_counts if isinstance(previous_counts, dict) else {},
+            counts=status_counts(previous),
         )
         try:
-            write_status(data_dir, status)
+            write_status(status_path, status)
         except OSError as write_error:  # pragma: no cover - 磁盘不可写
             print(f"failed to write status: {write_error}", file=sys.stderr)
         print(f"calendar pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)

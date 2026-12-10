@@ -25,15 +25,22 @@ import argparse
 import base64
 import io
 import json
-import os
 import sys
-import tempfile
-import time
-import urllib.error
-import urllib.request
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+from pipeline_common import (
+    PipelineError,
+    fetch_cached,
+    fetch_cached_json,
+    make_status,
+    now_iso,
+    read_status,
+    status_counts,
+    status_last_success,
+    write_json,
+    write_status,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -81,46 +88,12 @@ class PipelineError(RuntimeError):
 # --------------------------------------------------------------------------- #
 
 
-def fetch(url: str, timeout: int = 90, retries: int = 3) -> bytes:
-    last: Exception | None = None
-    for attempt in range(retries):
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "ba-nav-gift/1.0"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.read()
-        except (urllib.error.URLError, TimeoutError, OSError) as error:  # noqa: PERF203 - 需要重试
-            last = error
-            time.sleep(1.5 * (attempt + 1))
-    raise PipelineError(f"下载失败：{url}（{last}）")
-
-
-def fetch_cached(url: str, name: str, use_cache: bool) -> bytes:
-    target = CACHE / name
-    if use_cache and target.exists():
-        return target.read_bytes()
-    payload = fetch(url)
-    if use_cache:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(payload)
-    return payload
-
-
 def fetch_json(url: str, name: str, use_cache: bool) -> Any:
-    return json.loads(fetch_cached(url, name, use_cache).decode("utf-8"))
+    return fetch_cached_json(url, CACHE / name, use_cache=use_cache)
 
 
-def write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, newline="\n")
-    try:
-        json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
-        handle.write("\n")
-        handle.close()
-        os.replace(handle.name, path)
-    except BaseException:
-        handle.close()
-        Path(handle.name).unlink(missing_ok=True)
-        raise
+def fetch_icon(url: str, name: str, use_cache: bool) -> bytes:
+    return fetch_cached(url, CACHE / name, use_cache=use_cache)
 
 
 # --------------------------------------------------------------------------- #
@@ -220,7 +193,7 @@ def build_templates(items: Sequence[Mapping[str, Any]], model: Mapping[str, Any]
 
     templates: dict[str, str] = {}
     for item in items:
-        raw = fetch_cached(ICON_URL.format(icon=item["icon"]), f"icons/{item['icon']}.webp", use_cache)
+        raw = fetch_icon(ICON_URL.format(icon=item["icon"]), f"icons/{item['icon']}.webp", use_cache)
         icon = Image.open(io.BytesIO(raw)).convert("RGBA")
         rarity = item["rarity"]
         if rarity not in model["transform"]:
@@ -252,8 +225,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     use_cache = not arguments.no_cache
 
-    attempted = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    attempted = now_iso()
     status_path = DATA / "gift-status.json"
+    previous = read_status(status_path)
     try:
         model = json.loads(MODEL.read_text(encoding="utf-8"))
         raw_students = fetch_json(STUDENTS_URL, "cn_students.min.json", use_cache)
@@ -280,34 +254,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_json(DATA / "gift-templates.json", templates)
 
         counts = {"students": len(students), "items": len(items), "templates": len(templates)}
-        write_json(
+        write_status(
             status_path,
-            {
-                "attempted": attempted,
-                "last_success": attempted,
-                "ok": True,
-                "error": None,
-                "counts": counts,
-            },
+            make_status(attempted=attempted, ok=True, error=None, last_success=attempted, counts=counts),
         )
         print(f"完成：{counts}")
         return 0
     except Exception as error:  # noqa: BLE001 - 失败要写进状态文件
-        previous: dict[str, Any] = {}
-        if status_path.exists():
-            try:
-                previous = json.loads(status_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                previous = {}
-        write_json(
+        write_status(
             status_path,
-            {
-                "attempted": attempted,
-                "last_success": previous.get("last_success"),
-                "ok": False,
-                "error": str(error),
-                "counts": previous.get("counts") or {},
-            },
+            make_status(
+                attempted=attempted,
+                ok=False,
+                error=str(error),
+                last_success=status_last_success(previous),
+                counts=status_counts(previous),
+            ),
         )
         print(f"失败：{error}", file=sys.stderr)
         return 1

@@ -35,18 +35,27 @@ import argparse
 import gzip
 import io
 import json
-import os
 import shutil
 import sys
 import tempfile
-import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import duckdb
+
+from pipeline_common import (
+    PipelineError,
+    fetch_cached as fetch_cached_bytes,
+    fetch_cached_json,
+    make_status,
+    now_iso,
+    read_status,
+    status_counts,
+    status_last_success,
+    write_json,
+    write_status,
+)
 
 try:  # brotli 只有部分赛季文件用到
     import brotli
@@ -99,37 +108,16 @@ def round2(value: float) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# 下载与缓存
+# 下载与缓存（UA、超时、重试与写盘由 pipeline_common 统一）
 # --------------------------------------------------------------------------- #
 
 
-def fetch(url: str, timeout: int = 90, retries: int = 3) -> bytes:
-    last: Exception | None = None
-    for attempt in range(retries):
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "ba-nav-usage/1.0"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.read()
-        except (urllib.error.URLError, TimeoutError, OSError) as error:  # noqa: PERF203 - 需要重试
-            last = error
-            time.sleep(1.5 * (attempt + 1))
-    raise PipelineError(f"下载失败：{url}（{last}）")
-
-
 def fetch_cached(url: str, name: str, use_cache: bool) -> bytes:
-    if use_cache:
-        target = CACHE / name
-        if target.exists():
-            return target.read_bytes()
-    payload = fetch(url)
-    if use_cache:
-        CACHE.mkdir(parents=True, exist_ok=True)
-        (CACHE / name).write_bytes(payload)
-    return payload
+    return fetch_cached_bytes(url, CACHE / name, use_cache=use_cache)
 
 
 def fetch_json(url: str, name: str, use_cache: bool) -> Any:
-    return json.loads(fetch_cached(url, name, use_cache).decode("utf-8"))
+    return fetch_cached_json(url, CACHE / name, use_cache=use_cache)
 
 
 def decode_database(raw: bytes) -> bytes:
@@ -608,20 +596,6 @@ def collect(
 # --------------------------------------------------------------------------- #
 
 
-def write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, newline="\n")
-    try:
-        json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
-        handle.write("\n")
-        handle.close()
-        os.replace(handle.name, path)
-    except BaseException:
-        handle.close()
-        Path(handle.name).unlink(missing_ok=True)
-        raise
-
-
 def build_avatars(roster: Sequence[Mapping[str, Any]], use_cache: bool) -> dict[str, Any]:
     from PIL import Image
 
@@ -646,216 +620,321 @@ def build_avatars(roster: Sequence[Mapping[str, Any]], use_cache: bool) -> dict[
     return {"src": "../data/usage-avatars.webp", "cols": columns, "size": AVATAR_SIZE, "idx": index}
 
 
+# --------------------------------------------------------------------------- #
+# 整理与落盘
+# --------------------------------------------------------------------------- #
+
+TOP_BRACKET = BRACKETS[0]
+
+
+def load_seasons(use_cache: bool, limit: int = 0) -> list[dict[str, Any]]:
+    """读 manifest 里的日服赛季列表，按日期升序；limit 只保留最后 N 期（调试用）。"""
+    manifest = fetch_json(MANIFEST_URL, "manifest.json", use_cache)
+    seasons = [
+        entry
+        for entry in manifest["databases"]["JP"]
+        if isinstance(entry, Mapping) and entry.get("db")
+    ]
+    seasons.sort(key=lambda entry: str(entry["date"]))
+    return seasons[-limit:] if limit else seasons
+
+
+def collect_seasons(
+    seasons: Sequence[Mapping[str, Any]],
+    workdir: Path,
+    lookup: Mapping[str, Mapping[str, Any]],
+    use_cache: bool,
+) -> tuple[
+    list[dict[str, Any]],
+    dict[str, dict[str, list[dict[str, Any]]]],
+    dict[str, dict[str, dict[str, Any]]],
+]:
+    """逐期统计。
+
+    返回 (场次元数据, 学生 -> 场次 -> 分段记录, 学生 -> 场次 -> 最高排名参考)。
+    """
+    battles: list[dict[str, Any]] = []
+    records: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    refs: dict[str, dict[str, dict[str, Any]]] = {}
+    for entry in seasons:
+        season_battles, season_records, season_refs = process_season(entry, workdir, lookup, use_cache)
+        battles.extend(season_battles)
+        for key, per_student in season_records.items():
+            for sid, brackets in per_student.items():
+                records.setdefault(sid, {})[key] = brackets
+                ref = season_refs.get(key, {}).get(int(sid))
+                if ref:
+                    refs.setdefault(sid, {})[key] = ref
+        print(f"  {entry['db']} · {len(season_battles)} 个场次 · {len(season_records)} 组记录", flush=True)
+    battles.sort(key=lambda battle: (battle["date"], battle["k"]))
+    return battles, records, refs
+
+
+def entries_by_student(
+    records: Mapping[str, Mapping[str, Any]],
+    battle_by_key: Mapping[str, Mapping[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """把「学生 -> 场次 -> 记录」摊平成条目列表，按场次日期倒序（最新在前）。"""
+    result: dict[str, list[dict[str, Any]]] = {}
+    for sid, per_battle in records.items():
+        entries = [{"k": key, "br": per_battle[key]} for key in per_battle]
+        entries.sort(key=lambda item: (-battle_by_key[item["k"]]["date"], item["k"]))
+        result[sid] = entries
+    return result
+
+
+def ensure_roster(roster: list[dict[str, Any]], records: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """统计里出现但 SchaleDB 未收录的学生补成占位条目，并按实装顺序排序。"""
+    known = {student["id"] for student in roster}
+    for sid in records:
+        if int(sid) not in known:
+            roster.append(
+                {
+                    "id": int(sid),
+                    "name": f"学生 #{sid}",
+                    "en": "",
+                    "order": 10**6,
+                    "type": "",
+                    "role": "",
+                }
+            )
+    roster.sort(key=lambda student: (student["order"], student["id"]))
+    return roster
+
+
+def build_index_students(
+    roster: Sequence[Mapping[str, Any]],
+    entries: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> list[dict[str, Any]]:
+    """首屏学生一览：只统计一档 > 20% 的场次，avg 为这些场次的平均使用率。"""
+    students = []
+    for student in roster:
+        rows = entries.get(str(student["id"]), [])
+        rates = [
+            band["u"]
+            for entry in rows
+            for band in entry["br"]
+            if band["b"] == TOP_BRACKET and band["u"] > THRESHOLD
+        ]
+        students.append(
+            {
+                "id": student["id"],
+                "name": student["name"],
+                "en": student["en"],
+                "avg": round(sum(rates) / len(rates), 4) if rates else 0,
+                "n": len(rates),
+                "total": len(rows),
+            }
+        )
+    return students
+
+
+def build_compact(entries: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    """Excel 生成器的默认口径：只留使用率 > 阈值的分段，并裁掉查询页用不到的字段。"""
+    compact: dict[str, list[dict[str, Any]]] = {}
+    for sid, rows in entries.items():
+        kept = []
+        for entry in rows:
+            bands = [band for band in entry["br"] if band["u"] > THRESHOLD]
+            if not bands:
+                continue
+            kept.append(
+                {
+                    "k": entry["k"],
+                    "br": [
+                        {key: band[key] for key in ("b", "u", "o", "p", "d", "s")}
+                        for band in bands
+                    ],
+                }
+            )
+        if kept:
+            compact[sid] = kept
+    return compact
+
+
+def group_by_year(
+    entries: Mapping[str, Sequence[Mapping[str, Any]]],
+    battle_by_key: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Excel 特殊规则要核实低使用率场次时，按年份懒加载完整明细。"""
+    years: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for sid, rows in entries.items():
+        for entry in rows:
+            year = str(battle_by_key[entry["k"]]["date"])[:4]
+            years.setdefault(year, {}).setdefault(sid, []).append(entry)
+    return years
+
+
+def write_index(
+    *,
+    generated: str,
+    battles: Sequence[Mapping[str, Any]],
+    students: Sequence[Mapping[str, Any]],
+    latest_date: int,
+) -> dict[str, Any]:
+    """写查询页首屏用的索引，并返回写进 catalog 的 snapshot 摘要。"""
+    snapshot = {
+        "generatedAt": generated,
+        "latestDate": latest_date,
+        "raidCount": len({battle["db"] for battle in battles}),
+        "blockCount": len(battles),
+    }
+    write_json(
+        DATA / "usage-index.json",
+        {
+            "generated": generated,
+            "source": "Plana Stats",
+            "server": "JP",
+            "latestDate": latest_date,
+            "raidCount": snapshot["raidCount"],
+            "blockCount": snapshot["blockCount"],
+            "brackets": BRACKETS,
+            "students": list(students),
+            "battles": {battle["k"]: battle for battle in battles},
+        },
+    )
+    return snapshot
+
+
+def write_student_shards(
+    entries: Mapping[str, Sequence[Mapping[str, Any]]],
+    refs: Mapping[str, Mapping[str, Mapping[str, Any]]],
+) -> None:
+    """按学生分片，避免首屏加载几 MB 的单文件。"""
+    usage_dir = DATA / "usage"
+    if usage_dir.exists():
+        shutil.rmtree(usage_dir)
+    usage_dir.mkdir(parents=True, exist_ok=True)
+    for sid, rows in entries.items():
+        student_refs = refs.get(sid, {})
+        payload = []
+        for entry in rows:
+            item = {"k": entry["k"], "br": entry["br"]}
+            ref = student_refs.get(entry["k"])
+            if ref:
+                item["e"] = ref
+            payload.append(item)
+        write_json(usage_dir / f"{sid}.json", {"id": int(sid), "entries": payload})
+
+
+def write_full_by_year(years: Mapping[str, Mapping[str, Any]]) -> None:
+    full_dir = DATA / "usage-full"
+    if full_dir.exists():
+        shutil.rmtree(full_dir)
+    full_dir.mkdir(parents=True, exist_ok=True)
+    for year, students in years.items():
+        write_json(full_dir / f"{year}.json", {"year": int(year), "students": students})
+
+
+def write_catalog(
+    *,
+    generated: str,
+    snapshot: Mapping[str, Any],
+    roster: Sequence[Mapping[str, Any]],
+    released: Mapping[int, str],
+    battles: Sequence[Mapping[str, Any]],
+) -> None:
+    write_json(
+        DATA / "usage-catalog.json",
+        {
+            "generated": generated,
+            "snapshot": dict(snapshot),
+            "students": [
+                {
+                    "id": student["id"],
+                    "name": student["name"],
+                    "en": student["en"],
+                    "order": student["order"],
+                    "released": released.get(student["id"], ""),
+                    "type": student["type"],
+                    "role": student["role"],
+                }
+                for student in roster
+            ],
+            "battles": list(battles),
+        },
+    )
+
+
+def sync(use_cache: bool, limit: int = 0, skip_avatars: bool = False) -> dict[str, int]:
+    """跑完整条出场率流水线并返回 counts；异常直接抛出，由调用方写失败状态。"""
+    seasons = load_seasons(use_cache, limit)
+    roster = load_roster(use_cache)
+    lookup, _ = load_raid_lookup(use_cache)
+    released = release_dates()
+
+    with tempfile.TemporaryDirectory(prefix="usage-") as temporary:
+        battles, records, refs = collect_seasons(seasons, Path(temporary), lookup, use_cache)
+
+    battle_by_key = {battle["k"]: battle for battle in battles}
+    entries = entries_by_student(records, battle_by_key)
+    roster = ensure_roster(roster, records)
+    students = build_index_students(roster, entries)
+    compact = build_compact(entries)
+    years = group_by_year(entries, battle_by_key)
+
+    generated = now_iso()
+    latest_date = max((battle["date"] for battle in battles), default=0)
+    snapshot = write_index(
+        generated=generated,
+        battles=battles,
+        students=students,
+        latest_date=latest_date,
+    )
+    write_student_shards(entries, refs)
+    write_json(DATA / "usage-compact.json", {"generated": generated, "students": compact})
+    write_full_by_year(years)
+    write_catalog(
+        generated=generated,
+        snapshot=snapshot,
+        roster=roster,
+        released=released,
+        battles=battles,
+    )
+    if not skip_avatars:
+        write_json(DATA / "usage-avatars.json", build_avatars(roster, use_cache))
+
+    return {
+        "seasons": len(seasons),
+        "battles": len(battles),
+        "students": len(roster),
+        "records": sum(len(rows) for rows in entries.values()),
+        "compact_records": sum(len(rows) for rows in compact.values()),
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="同步日服出场率数据")
     parser.add_argument("--limit", type=int, default=0, help="只处理前 N 期（调试用）")
     parser.add_argument("--no-cache", action="store_true", help="忽略本地下载缓存")
     parser.add_argument("--skip-avatars", action="store_true", help="不重新生成头像雪碧图")
     arguments = parser.parse_args(argv)
-    use_cache = not arguments.no_cache
 
-    attempted = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    attempted = now_iso()
     status_path = DATA / "usage-status.json"
+    previous = read_status(status_path)
     try:
-        manifest = fetch_json(MANIFEST_URL, "manifest.json", use_cache)
-        seasons = [entry for entry in manifest["databases"]["JP"] if isinstance(entry, Mapping) and entry.get("db")]
-        seasons.sort(key=lambda entry: str(entry["date"]))
-        if arguments.limit:
-            seasons = seasons[-arguments.limit:]
-
-        roster = load_roster(use_cache)
-        lookup, _ = load_raid_lookup(use_cache)
-        released = release_dates()
-
-        battles: list[dict[str, Any]] = []
-        student_records: dict[str, dict[str, list[dict[str, Any]]]] = {}
-        student_refs: dict[str, dict[str, dict[str, Any]]] = {}
-        with tempfile.TemporaryDirectory(prefix="usage-") as temporary:
-            workdir = Path(temporary)
-            for entry in seasons:
-                season_battles, season_records, season_refs = process_season(entry, workdir, lookup, use_cache)
-                battles.extend(season_battles)
-                for key, per_student in season_records.items():
-                    for sid, brackets in per_student.items():
-                        student_records.setdefault(sid, {})[key] = brackets
-                        ref = season_refs.get(key, {}).get(int(sid))
-                        if ref:
-                            student_refs.setdefault(sid, {})[key] = ref
-                print(f"  {entry['db']} · {len(season_battles)} 个场次 · {len(season_records)} 组记录", flush=True)
-
-        battles.sort(key=lambda battle: (battle["date"], battle["k"]))
-        battle_by_key = {battle["k"]: battle for battle in battles}
-
-        entries_by_student: dict[str, list[dict[str, Any]]] = {}
-        for sid, per_battle in student_records.items():
-            entries = [{"k": key, "br": per_battle[key]} for key in per_battle]
-            entries.sort(key=lambda item: (-battle_by_key[item["k"]]["date"], item["k"]))
-            entries_by_student[sid] = entries
-
-        known = {student["id"] for student in roster}
-        for sid in student_records:
-            if int(sid) not in known:
-                roster.append(
-                    {
-                        "id": int(sid),
-                        "name": f"学生 #{sid}",
-                        "en": "",
-                        "order": 10**6,
-                        "type": "",
-                        "role": "",
-                    }
-                )
-        roster.sort(key=lambda student: (student["order"], student["id"]))
-
-        index_students = []
-        for student in roster:
-            entries = entries_by_student.get(str(student["id"]), [])
-            rates = [
-                band["u"]
-                for entry in entries
-                for band in entry["br"]
-                if band["b"] == "1-20000名" and band["u"] > THRESHOLD
-            ]
-            index_students.append(
-                {
-                    "id": student["id"],
-                    "name": student["name"],
-                    "en": student["en"],
-                    "avg": round(sum(rates) / len(rates), 4) if rates else 0,
-                    "n": len(rates),
-                    "total": len(entries),
-                }
-            )
-
-        generated = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        latest_date = max((battle["date"] for battle in battles), default=0)
-        snapshot = {
-            "generatedAt": generated,
-            "latestDate": latest_date,
-            "raidCount": len({battle["db"] for battle in battles}),
-            "blockCount": len(battles),
-        }
-
-        write_json(
-            DATA / "usage-index.json",
-            {
-                "generated": generated,
-                "source": "Plana Stats",
-                "server": "JP",
-                "latestDate": latest_date,
-                "raidCount": snapshot["raidCount"],
-                "blockCount": snapshot["blockCount"],
-                "brackets": BRACKETS,
-                "students": index_students,
-                "battles": {battle["k"]: battle for battle in battles},
-            },
+        counts = sync(
+            use_cache=not arguments.no_cache,
+            limit=arguments.limit,
+            skip_avatars=arguments.skip_avatars,
         )
-
-        usage_dir = DATA / "usage"
-        if usage_dir.exists():
-            shutil.rmtree(usage_dir)
-        usage_dir.mkdir(parents=True, exist_ok=True)
-        for sid, entries in entries_by_student.items():
-            refs = student_refs.get(sid, {})
-            payload = []
-            for entry in entries:
-                item = {"k": entry["k"], "br": entry["br"]}
-                ref = refs.get(entry["k"])
-                if ref:
-                    item["e"] = ref
-                payload.append(item)
-            write_json(usage_dir / f"{sid}.json", {"id": int(sid), "entries": payload})
-
-        compact = {}
-        for sid, entries in entries_by_student.items():
-            kept = []
-            for entry in entries:
-                bands = [band for band in entry["br"] if band["u"] > THRESHOLD]
-                if bands:
-                    kept.append(
-                        {
-                            "k": entry["k"],
-                            "br": [
-                                {key: band[key] for key in ("b", "u", "o", "p", "d", "s")}
-                                for band in bands
-                            ],
-                        }
-                    )
-            if kept:
-                compact[sid] = kept
-        write_json(DATA / "usage-compact.json", {"generated": generated, "students": compact})
-
-        full_dir = DATA / "usage-full"
-        if full_dir.exists():
-            shutil.rmtree(full_dir)
-        full_dir.mkdir(parents=True, exist_ok=True)
-        years: dict[str, dict[str, list[dict[str, Any]]]] = {}
-        for sid, entries in entries_by_student.items():
-            for entry in entries:
-                year = str(battle_by_key[entry["k"]]["date"])[:4]
-                years.setdefault(year, {}).setdefault(sid, []).append(entry)
-        for year, students in years.items():
-            write_json(full_dir / f"{year}.json", {"year": int(year), "students": students})
-
-        write_json(
-            DATA / "usage-catalog.json",
-            {
-                "generated": generated,
-                "snapshot": snapshot,
-                "students": [
-                    {
-                        "id": student["id"],
-                        "name": student["name"],
-                        "en": student["en"],
-                        "order": student["order"],
-                        "released": released.get(student["id"], ""),
-                        "type": student["type"],
-                        "role": student["role"],
-                    }
-                    for student in roster
-                ],
-                "battles": battles,
-            },
-        )
-
-        if not arguments.skip_avatars:
-            write_json(DATA / "usage-avatars.json", build_avatars(roster, use_cache))
-
-        counts = {
-            "seasons": len(seasons),
-            "battles": len(battles),
-            "students": len(roster),
-            "records": sum(len(entries) for entries in entries_by_student.values()),
-            "compact_records": sum(len(entries) for entries in compact.values()),
-        }
-        write_json(
+        write_status(
             status_path,
-            {
-                "attempted": attempted,
-                "last_success": attempted,
-                "ok": True,
-                "error": None,
-                "counts": counts,
-            },
+            make_status(attempted=attempted, ok=True, error=None, last_success=attempted, counts=counts),
         )
         print(f"完成：{counts}")
         return 0
     except Exception as error:  # noqa: BLE001 - 失败要写进状态文件
-        previous = {}
-        if status_path.exists():
-            try:
-                previous = json.loads(status_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                previous = {}
-        write_json(
+        write_status(
             status_path,
-            {
-                "attempted": attempted,
-                "last_success": previous.get("last_success"),
-                "ok": False,
-                "error": str(error),
-                "counts": previous.get("counts") or {},
-            },
+            make_status(
+                attempted=attempted,
+                ok=False,
+                error=str(error),
+                last_success=status_last_success(previous),
+                counts=status_counts(previous),
+            ),
         )
         print(f"失败：{error}", file=sys.stderr)
         return 1
