@@ -23,6 +23,7 @@ import {
   visibleEntries,
 } from './core.mjs';
 import { formatBeijingTime } from './excel/statistics.mjs';
+import { readJson } from '../assets/data.mjs';
 
 const DATA = new URL('../data/', import.meta.url);
 
@@ -61,12 +62,8 @@ function element(tag, className, html) {
   return node;
 }
 
-async function loadJson(path, bust = false) {
-  const url = new URL(path, DATA);
-  if (bust) url.searchParams.set('t', String(Date.now()));
-  const response = await fetch(url, bust ? { cache: 'no-store' } : undefined);
-  if (!response.ok) throw new Error(`无法读取 ${path}`);
-  return response.json();
+function loadJson(path, bust = false) {
+  return readJson(DATA, path, { bust });
 }
 
 async function loadEntries(sid, bust = false) {

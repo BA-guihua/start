@@ -17,9 +17,9 @@
 ├─ gift/                 # 好感规划
 ├─ usage/                # 出场率查询
 ├─ usage/excel/          # 就业统计生成器（Excel 导出）
-├─ assets/               # 共享样式、脚本、第三方库
+├─ assets/               # 共享样式、脚本（含 data/ 快照读取）、第三方库
 ├─ data/                 # 数据快照（由流水线生成，不手改）
-├─ scripts/              # 数据流水线
+├─ scripts/              # 数据流水线（pipeline_common.py 为共用的抓取与落盘组件）
 ├─ tests/                # 测试
 └─ .github/workflows/    # 测试、数据同步、Pages 发布
 ```
@@ -49,7 +49,8 @@ node --test "tests/**/*.test.mjs"           # 前端：链接清单与页面资�
 本地手动同步：
 
 ```sh
-python scripts/sync_all.py
+python scripts/sync_all.py                    # 三条流水线依次运行
+python scripts/sync_all.py --only usage.py    # 只跑一条（调试用）
 ```
 
 流水线先在临时目录生成并校验，通过后才覆盖 `data/`；失败时保留上一份快照，只更新对应的 `data/*-status.json`。

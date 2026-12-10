@@ -4,8 +4,13 @@
 //   data/usage-catalog.json  { generated, snapshot, students[], battles[] }
 //   data/usage-compact.json  { generated, students: { id: [{ k, br: [{ b, u, o, p, d, s }] }] } }
 //   data/usage-full/{year}.json { year, students: { id: [...] } }
+//
+// 分段顺序、阈值与日期格式和查询页共用一份定义（usage/core.mjs），
+// 否则 Excel 与页面会各自漂移。
 
-export const BRACKETS = ['1-20000名', 'Lunatic难度', '1-1000名', '1-100名'];
+import { BRACKETS, THRESHOLD, formatDate } from '../core.mjs';
+
+export { BRACKETS, THRESHOLD, formatDate };
 
 export const BRACKET_LABELS = {
   '1-20000名': '一档 · 前 20,000 名',
@@ -19,8 +24,6 @@ export const BRACKET_SHORT = ['一档', 'Lunatic', '前1000名', '前100名'];
 export const BRACKET_RATE_LABELS = ['一档使用率', 'Lunatic使用率', '前1000使用率', '前100名使用率'];
 
 export const BUILD_LABELS = ['未开专', 'S1', 'S2', 'S3', 'S4'];
-
-export const THRESHOLD = 20;
 
 export const ARMOR_CHARS = { Light: '红', Heavy: '黄', Special: '蓝', Elastic: '紫' };
 
@@ -50,12 +53,6 @@ export function entryKey(battleKey, bracket) {
 /** 规则的去重键：学生 + 场次 + 分段。 */
 export function ruleKey(rule) {
   return [rule.student, rule.battle, rule.bracket].join('|');
-}
-
-export function formatDate(value) {
-  const text = String(value ?? '');
-  if (!/^\d{8}$/.test(text)) return text;
-  return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6)}`;
 }
 
 export function formatBeijingTime(iso) {

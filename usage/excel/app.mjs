@@ -13,6 +13,7 @@ import {
 } from './statistics.mjs';
 import { XLSX_MIME, buildWorkbook } from './workbook.mjs';
 import { armorLabel } from '../core.mjs';
+import { readBytes, readJson as fetchJson } from '../../assets/data.mjs';
 
 const DATA = new URL('../../data/', import.meta.url);
 const PAGE = new URL('../', import.meta.url);
@@ -271,14 +272,9 @@ $('rule-form').addEventListener('submit', (event) => {
   renderRules();
 });
 
-async function read(path) {
-  const response = await fetch(new URL(path, DATA), { cache: 'no-store' });
-  if (!response.ok) throw Error(`读取 ${path} 失败（HTTP ${response.status}）`);
-  return response;
-}
-
-async function readJson(path) {
-  return (await read(path)).json();
+/** 生成器每次都要拿最新快照，所以固定穿透缓存。 */
+function readJson(path) {
+  return fetchJson(DATA, path, { bust: true });
 }
 
 async function load() {
@@ -355,9 +351,7 @@ $('export').addEventListener('click', async () => {
       rules,
       loadFull: (year) => readJson(`usage-full/${year}.json`),
     });
-    const templateResponse = await fetch(new URL('template.xlsx', import.meta.url), { cache: 'no-store' });
-    if (!templateResponse.ok) throw Error(`读取模板失败（HTTP ${templateResponse.status}）`);
-    const template = await templateResponse.arrayBuffer();
+    const template = await readBytes(import.meta.url, 'template.xlsx', { bust: true });
     const bytes = await buildWorkbook({ template, students, JSZip: globalThis.JSZip });
     const url = URL.createObjectURL(new Blob([bytes], { type: XLSX_MIME }));
     const link = element('a');

@@ -1,5 +1,6 @@
 import { plan, planWithoutInventory } from './planner.mjs';
 import { findGiftRows, readGiftQuantity } from './scan.mjs';
+import { readJson } from '../assets/data.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DATA = new URL('../data/', import.meta.url);
@@ -120,15 +121,14 @@ function beijingTime(iso) {
   }).format(date);
 }
 
-async function readJson(name) {
-  const response = await fetch(new URL(name, DATA), { cache: 'no-store' });
-  if (!response.ok) throw Error(`读取 ${name} 失败（HTTP ${response.status}）`);
-  return response.json();
+/** 好感数据只随同步变化，读取时固定穿透缓存，避免拿到上次的礼物库存口径。 */
+function readData(name) {
+  return readJson(DATA, name, { bust: true });
 }
 
 async function loadStatus() {
   try {
-    const status = await readJson('gift-status.json');
+    const status = await readData('gift-status.json');
     $('synced').textContent = status.last_success ? `同步于 ${beijingTime(status.last_success)}` : '尚未同步';
     $('datum-sub').textContent = status.ok
       ? `${status.counts.students} 名学生 · ${status.counts.items} 种礼物`
@@ -551,9 +551,9 @@ async function scanScreenshot() {
 
 async function init() {
   const [rosterData, itemData, levelData] = await Promise.all([
-    readJson('gift-students.json'),
-    readJson('gift-items.json'),
-    readJson('bond-levels.json'),
+    readData('gift-students.json'),
+    readData('gift-items.json'),
+    readData('bond-levels.json'),
   ]);
   loadStatus();
   students = new Map(rosterData.students.map((student) => [student.id, student]));
