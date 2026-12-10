@@ -109,3 +109,31 @@ def test_礼物模板覆盖全部道具():
 @pytest.mark.parametrize("name", ["usage-full", "usage"])
 def test_出场率分片目录存在(name):
     assert (DATA / name).is_dir(), f"缺少目录 data/{name}"
+
+
+def test_出场率最高排名参考():
+    index = load("usage-index.json")
+    ids = {student["id"] for student in index["students"]}
+    files = sorted((DATA / "usage").glob("*.json"))
+    assert len(files) >= 200, "缺少学生分片"
+    total = 0
+    with_refs = 0
+    for path in files:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        for entry in payload["entries"]:
+            total += 1
+            refs = entry.get("e")
+            if not refs:
+                continue
+            with_refs += 1
+            assert set(refs) <= {"a", "w"}, f"{path.name} 的 e 出现未知键：{sorted(refs)}"
+            for kind, ref in refs.items():
+                assert isinstance(ref["r"], int) and ref["r"] > 0, f"{path.name} 的 {kind} 排名异常"
+                teams = ref["t"]
+                assert isinstance(teams, list) and 1 <= len(teams) <= 3, f"{path.name} 的 {kind} 队伍数异常"
+                for team in teams:
+                    assert team, f"{path.name} 的 {kind} 出现空队伍"
+                    for student_id in team:
+                        assert student_id in ids, f"{path.name} 的 {kind} 队伍含未知学生 {student_id}"
+    assert with_refs > 0, "没有任何场次带最高排名参考"
+    assert with_refs / total > 0.5, f"带参考的场次太少：{with_refs}/{total}"

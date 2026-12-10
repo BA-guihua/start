@@ -25,6 +25,8 @@
 - 开专分布 s = 各专武等级人次 ÷ 该分段总人次。
 - 大决战按护甲拆开：1-20000 名用三甲总分排名，1-1000 / 1-100 用该护甲自身排名
   （排名取自未过滤的 parquet，队伍记录只存在于 .db）。
+- 每个场次另附 e：只借不用（a）与不带该学生（w）的最高排名，以及该玩家前 3 支队伍，
+  只写进 data/usage/{学生ID}.json，供查询页展示。
 """
 
 from __future__ import annotations
@@ -364,13 +366,100 @@ def build_record(
     }
 
 
+def collect_refs(
+    connection: duckdb.DuckDBPyConnection,
+    students_table: str,
+    runs_table: str,
+    rank_sql: str,
+) -> dict[int, dict[str, Any]]:
+    """每个学生在这一场的「只借不用」与「不带该学生」最高排名。
+
+    - a（只借不用）：至少借过一次、且任何一场都没自出过该学生的玩家里排名最高的那位。
+    - w（不带该学生）：所有队伍里都没出现该学生的玩家里排名最高的那位。
+    - t：那位玩家按 runid 升序的前 3 支队伍（不按分段过滤），成员按 slot 排序。
+
+    排名口径与分段统计不同：这里不设分段上限，总力战取 complete_runs.rank，
+    大决战取该护甲在未过滤榜单里的名次。
+    """
+    rows = connection.execute(
+        f"""
+        with teams as (
+            select r.crunid, s.runid, s.sid, coalesce(s.assist, false) as assist
+            from {students_table} s
+            join {runs_table} r on r.runid = s.runid
+        ),
+        ranks as ({rank_sql}),
+        pool as (
+            select t.crunid, k.rk
+            from (select distinct crunid from teams) t
+            join ranks k on k.crunid = t.crunid
+        ),
+        player_sid as (
+            select crunid,
+                   sid,
+                   bool_or(assist) as borrowed,
+                   bool_or(not assist) as owned
+            from teams
+            group by crunid, sid
+        ),
+        best_a as (
+            select ps.sid,
+                   first(p.rk order by p.rk, ps.crunid) as rk,
+                   first(ps.crunid order by p.rk, ps.crunid) as crunid
+            from player_sid ps
+            join pool p on p.crunid = ps.crunid
+            where ps.borrowed and not ps.owned
+            group by ps.sid
+        ),
+        best_w as (
+            select s.sid,
+                   first(p.rk order by p.rk, p.crunid) as rk,
+                   first(p.crunid order by p.rk, p.crunid) as crunid
+            from (select distinct sid from teams) s
+            cross join pool p
+            where not exists (
+                select 1 from player_sid ps where ps.crunid = p.crunid and ps.sid = s.sid
+            )
+            group by s.sid
+        ),
+        chosen as (
+            select 'a' as kind, sid, rk, crunid from best_a
+            union all
+            select 'w' as kind, sid, rk, crunid from best_w
+        ),
+        player_runs as (
+            select crunid,
+                   runid,
+                   row_number() over (partition by crunid order by runid) as rn
+            from (select distinct crunid, runid from teams)
+        ),
+        lineups as (
+            select c.kind, c.sid, c.rk, pr.runid, s.sid as member, s.slot
+            from chosen c
+            join player_runs pr on pr.crunid = c.crunid and pr.rn <= 3
+            join {students_table} s on s.runid = pr.runid
+        )
+        select kind, sid, rk, runid, list(member order by slot) as team
+        from lineups
+        group by kind, sid, rk, runid
+        order by kind, sid, runid
+        """
+    ).fetchall()
+
+    refs: dict[int, dict[str, Any]] = {}
+    for kind, sid, rank, _runid, team in rows:
+        ref = refs.setdefault(int(sid), {}).setdefault(str(kind), {"r": int(rank), "t": []})
+        ref["t"].append([int(member) for member in team])
+    return refs
+
+
 def process_season(
     entry: Mapping[str, Any],
     workdir: Path,
     lookup: Mapping[str, Mapping[str, Any]],
     use_cache: bool,
-) -> tuple[list[dict[str, Any]], dict[str, dict[str, list[dict[str, Any]]]]]:
-    """返回 (场次元数据列表, 场次键 -> 学生 ID -> 分段记录列表)。"""
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, list[dict[str, Any]]]], dict[str, dict[int, dict[str, Any]]]]:
+    """返回 (场次元数据列表, 场次键 -> 学生 ID -> 分段记录列表, 场次键 -> 学生 ID -> 最高排名参考)。"""
     db_name = str(entry["db"])
     db_file = workdir / "season.db"
     db_file.write_bytes(decode_database(fetch_cached(CDN + db_name, db_name.replace("/", "_"), use_cache)))
@@ -386,6 +475,7 @@ def process_season(
 
         battles: list[dict[str, Any]] = []
         records: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        refs: dict[str, dict[int, dict[str, Any]]] = {}
 
         if is_grand:
             parquet_name = str(entry.get("unfiltered_runs") or "")
@@ -436,6 +526,13 @@ def process_season(
                     }
                 )
                 records[key] = collect(connection, students_table, runs_table, plan)
+                refs[key] = collect_refs(
+                    connection,
+                    students_table,
+                    runs_table,
+                    f"select crunid, row_number() over (order by {armor}_point desc, rank asc) as rk "
+                    f"from unfiltered where {armor}_point is not null",
+                )
         else:
             key = f"{db_name}|"
             plan = [
@@ -471,7 +568,13 @@ def process_season(
                 }
             )
             records[key] = collect(connection, "db.students", "db.runs", plan)
-        return battles, records
+            refs[key] = collect_refs(
+                connection,
+                "db.students",
+                "db.runs",
+                "select crunid, rank as rk from db.complete_runs",
+            )
+        return battles, records, refs
     finally:
         connection.close()
 
@@ -566,14 +669,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         battles: list[dict[str, Any]] = []
         student_records: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        student_refs: dict[str, dict[str, dict[str, Any]]] = {}
         with tempfile.TemporaryDirectory(prefix="usage-") as temporary:
             workdir = Path(temporary)
             for entry in seasons:
-                season_battles, season_records = process_season(entry, workdir, lookup, use_cache)
+                season_battles, season_records, season_refs = process_season(entry, workdir, lookup, use_cache)
                 battles.extend(season_battles)
                 for key, per_student in season_records.items():
                     for sid, brackets in per_student.items():
                         student_records.setdefault(sid, {})[key] = brackets
+                        ref = season_refs.get(key, {}).get(int(sid))
+                        if ref:
+                            student_refs.setdefault(sid, {})[key] = ref
                 print(f"  {entry['db']} · {len(season_battles)} 个场次 · {len(season_records)} 组记录", flush=True)
 
         battles.sort(key=lambda battle: (battle["date"], battle["k"]))
@@ -649,7 +756,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             shutil.rmtree(usage_dir)
         usage_dir.mkdir(parents=True, exist_ok=True)
         for sid, entries in entries_by_student.items():
-            write_json(usage_dir / f"{sid}.json", {"id": int(sid), "entries": entries})
+            refs = student_refs.get(sid, {})
+            payload = []
+            for entry in entries:
+                item = {"k": entry["k"], "br": entry["br"]}
+                ref = refs.get(entry["k"])
+                if ref:
+                    item["e"] = ref
+                payload.append(item)
+            write_json(usage_dir / f"{sid}.json", {"id": int(sid), "entries": payload})
 
         compact = {}
         for sid, entries in entries_by_student.items():

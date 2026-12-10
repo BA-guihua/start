@@ -861,6 +861,65 @@ main {
 
 .card-foot { margin-top: 9px; font-size: 10px; color: var(--ink-3); line-height: 1.45; }
 
+/* ---------- 最高排名参考（只借不用 / 不带该学生） ---------- */
+.refs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 2px 24px 14px;
+}
+
+.ref-card {
+  min-width: 0;
+  padding: 11px 14px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fbfdff, #f5f9fe);
+}
+
+.ref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.ref-rank {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--blue-d);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ref-scope { margin-bottom: 8px; font-size: 11px; color: var(--ink-2); }
+
+.ref-none { padding: 3px 0 5px; font-size: 11.5px; color: var(--ink-3); }
+
+.team { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }
+
+.team:last-child { margin-bottom: 0; }
+
+.tlabel {
+  flex: 0 0 auto;
+  width: 52px;
+  font-size: 10px;
+  color: var(--ink-3);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.trow { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+
+.tav-wrap { display: inline-flex; border-radius: 10px; }
+
+.tav-wrap.me { border-radius: 10px; box-shadow: 0 0 0 2.5px #2f6fb5; }
+
+.tav { border: 1px solid #e2ebf5; border-radius: 9px; }
+
 /* ---------- bracket comparison ---------- */
 .compare { padding: 4px 26px 16px; flex: 0 0 auto; }
 
@@ -974,6 +1033,7 @@ main {
   .topbar-right { flex-wrap: wrap; gap: 7px; }
   .datum { min-width: 0; text-align: left; }
   .datum-main { justify-content: flex-start; }
+  .refs { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {

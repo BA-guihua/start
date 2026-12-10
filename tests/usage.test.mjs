@@ -12,7 +12,9 @@ import {
   bracketSummary,
   countPeriods,
   formatDate,
+  formatRank,
   hasQualified,
+  normalizeRefs,
   orderedBands,
   percent,
   searchStudents,
@@ -137,4 +139,37 @@ test('顶栏场次计数', () => {
   assert.deepEqual(blockCounts(BATTLES), { total: 1, grand: 1, blocks: 3 });
   assert.deepEqual(blockCounts({}), { total: 0, grand: 0, blocks: 0 });
   assert.equal(BRACKETS.length, 4);
+});
+
+test('最高排名参考：规整合法数据', () => {
+  const entry = {
+    k: 'JP/20261104.db|',
+    br: [],
+    e: {
+      a: { r: 1234, t: [[10000, 20000, 30000]] },
+      w: { r: 98, t: [[20000, 30000], [30000], [10000, 20000, 30000, 40000]] },
+    },
+  };
+  assert.deepEqual(normalizeRefs(entry), {
+    a: { rank: 1234, teams: [[10000, 20000, 30000]] },
+    w: { rank: 98, teams: [[20000, 30000], [30000], [10000, 20000, 30000, 40000]] },
+  });
+});
+
+test('最高排名参考：丢弃坏数据', () => {
+  assert.deepEqual(normalizeRefs({}), { a: null, w: null });
+  assert.deepEqual(normalizeRefs({ e: null }), { a: null, w: null });
+  assert.deepEqual(normalizeRefs({ e: { a: { r: 0, t: [] }, w: { r: 'x' } } }), { a: null, w: null });
+  assert.deepEqual(normalizeRefs({ e: { a: { r: 5.5, t: [[1]] } } }), { a: null, w: null });
+  // 队伍最多保留 3 支，空队伍与非数字成员被丢掉
+  assert.deepEqual(
+    normalizeRefs({ e: { a: { r: 7, t: [[1], [], [2, 'x'], [3], [4]] } } }),
+    { a: { rank: 7, teams: [[1], [2], [3]] }, w: null },
+  );
+});
+
+test('排名展示带千分位', () => {
+  assert.equal(formatRank(1), '#1');
+  assert.equal(formatRank(12345), '#12,345');
+  assert.equal(formatRank(105577), '#105,577');
 });

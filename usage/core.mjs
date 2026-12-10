@@ -145,3 +145,28 @@ export function blockCounts(battles) {
   const grand = new Set(all.filter((battle) => battle.type === 'GA').map((battle) => battle.db)).size;
   return { total, grand, blocks: all.length };
 }
+
+/**
+ * 场次里的最高排名参考：a = 只借不用，w = 不带该学生。
+ * 数据来自流水线（scripts/usage.py 的 collect_refs），这里只做校验与规整：
+ * 排名必须是正整数，队伍最多 3 支、每支成员都是学生 ID。坏数据一律丢弃。
+ */
+export function normalizeRefs(entry) {
+  const refs = entry?.e;
+  const pick = (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const rank = Number(raw.r);
+    if (!Number.isInteger(rank) || rank <= 0) return null;
+    const teams = (Array.isArray(raw.t) ? raw.t : [])
+      .map((team) => (Array.isArray(team) ? team.map(Number).filter(Number.isInteger) : []))
+      .filter((team) => team.length)
+      .slice(0, 3);
+    return { rank, teams };
+  };
+  return { a: pick(refs?.a), w: pick(refs?.w) };
+}
+
+/** 排名展示：#12,345。 */
+export function formatRank(rank) {
+  return `#${Number(rank).toLocaleString('en-US')}`;
+}

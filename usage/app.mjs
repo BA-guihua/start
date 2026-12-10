@@ -13,6 +13,8 @@ import {
   bracketSummary,
   countPeriods,
   formatDate,
+  formatRank,
+  normalizeRefs,
   orderedBands,
   percent,
   searchStudents,
@@ -321,6 +323,35 @@ function cardHtml(band, index) {
   </article>`;
 }
 
+function teamsHtml(teams, meId) {
+  if (!teams.length) return '<div class="ref-none">无</div>';
+  return teams.map((team, index) => `<div class="team">
+    <span class="tlabel">第 ${index + 1} 队</span>
+    <div class="trow">${team.map((id) => {
+      const student = studentOf(id);
+      const name = student ? student.name : `#${id}`;
+      return `<span class="tav-wrap${id === meId ? ' me' : ''}" title="${escapeHtml(name)}">${avatarHtml(id, 'tav', 44)}</span>`;
+    }).join('')}</div>
+  </div>`).join('');
+}
+
+function refsHtml(entry, student, battle) {
+  const { a, w } = normalizeRefs(entry);
+  const scope = battle.armor ? `<div class="ref-scope">当前护甲 · ${escapeHtml(armorLabel(battle.armor))}</div>` : '';
+  return `<div class="refs">
+    <div class="ref-card">
+      <div class="ref-head"><span>只借不用 · 最高排名</span><strong class="ref-rank">${a ? formatRank(a.rank) : '无'}</strong></div>
+      ${scope}
+      ${a ? teamsHtml(a.teams, student.id) : '<div class="ref-none">无</div>'}
+    </div>
+    <div class="ref-card">
+      <div class="ref-head"><span>不带 ${escapeHtml(student.name)} · 最高排名</span><strong class="ref-rank">${w ? formatRank(w.rank) : '无'}</strong></div>
+      ${scope}
+      ${w ? teamsHtml(w.teams, -1) : '<div class="ref-none">无</div>'}
+    </div>
+  </div>`;
+}
+
 function renderDetail() {
   const box = $('#detail');
   const student = state.sid == null ? null : studentOf(state.sid);
@@ -376,6 +407,8 @@ function renderDetail() {
       ${stat}
     </div>
     <div class="cards">${bands.map(cardHtml).join('')}</div>
+
+    ${refsHtml(entry, student, battle)}
 
     <div class="compare">
       <div class="compare-head">分段出场率对比（同一场次内）</div>
