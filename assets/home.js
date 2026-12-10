@@ -9,8 +9,10 @@ try {
     anchor.href = link.url;
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
-    if (link.note) anchor.title = link.note;
-    anchor.append(link.name);
+    anchor.append(Object.assign(document.createElement('strong'), { textContent: link.name }));
+    if (link.note) {
+      anchor.append(Object.assign(document.createElement('small'), { textContent: link.note }));
+    }
     const mark = document.createElement('span');
     mark.textContent = '↗';
     mark.setAttribute('aria-hidden', 'true');
