@@ -155,12 +155,20 @@
 }
 
 .search-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 2px 5px;
   border-radius: 4px;
   background: var(--tint);
   color: var(--ink);
   font-size: 11px;
   font-weight: 700;
+}
+
+.search-kind .kind-icon {
+  width: 11px;
+  height: 11px;
 }
 
 .search-title {
@@ -270,7 +278,22 @@
   padding: 0 18px 14px;
 }
 
+/* 类别图标：线性描边，颜色跟随所在容器的文字色 */
+.kind-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   border: 1px solid var(--edge);
   border-radius: 9px;
@@ -397,11 +420,11 @@
   top: 2px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 28px;
   min-width: 0;
   margin: 0;
-  padding: 0 5px;
+  padding: 0 6px;
   overflow: hidden;
   border: 1px solid var(--edge);
   border-left: 3px solid var(--accent);
@@ -421,8 +444,9 @@
   filter: saturate(1.3);
 }
 
+/* 首领名与护甲、难度紧挨着排：名字不再撑满整条，护甲标签跟在名字后面 */
 .bar-name {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -430,11 +454,11 @@
 
 .bar .armor-list {
   flex: 0 1 auto;
+  min-width: 0;
   flex-wrap: nowrap;
   overflow: hidden;
 }
 
-.bar.short .armor-list,
 .bar.short .bar-flag {
   display: none;
 }
@@ -518,6 +542,9 @@
 
 /* 详情弹窗 */
 .detail-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 4px 9px;
   border: 1px solid var(--edge);
   border-radius: 6px;

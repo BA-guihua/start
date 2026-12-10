@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
+import { ICON_VIEW_BOX, KIND_ICON_PATHS, createKindIcon } from '../calendar/icons.mjs';
 import {
   HISTORY_LIMIT,
   KINDS,
@@ -453,4 +455,57 @@ test('pushHistory 最新在前、去重并截断', () => {
 
 test('类别清单与泳道定义完整', () => {
   assert.deepEqual(KINDS, ['banner', 'event', 'raid', 'grand', 'frr']);
+});
+
+/* ------------------------------------------------------------------ */
+/* 类别图标                                                            */
+/* ------------------------------------------------------------------ */
+
+function fakeDocument() {
+  const create = (tag) => ({
+    tag,
+    attributes: {},
+    children: [],
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    append(...nodes) {
+      this.children.push(...nodes);
+    },
+  });
+  return { createElementNS: (_ns, tag) => create(tag) };
+}
+
+test('每个类别都有图标路径', () => {
+  assert.deepEqual(Object.keys(KIND_ICON_PATHS).sort(), [...KINDS].sort());
+  for (const kind of KINDS) {
+    const paths = KIND_ICON_PATHS[kind];
+    assert.ok(Array.isArray(paths) && paths.length > 0, `${kind} 缺少图标`);
+    for (const data of paths) {
+      assert.match(data, /^M/, `${kind} 的图标路径应以 M 开头：${data}`);
+    }
+  }
+});
+
+test('createKindIcon 生成无障碍的 svg 节点', () => {
+  const document = fakeDocument();
+  for (const kind of KINDS) {
+    const svg = createKindIcon(document, kind);
+    assert.equal(svg.tag, 'svg');
+    assert.equal(svg.attributes.viewBox, ICON_VIEW_BOX);
+    assert.equal(svg.attributes.class, 'kind-icon');
+    assert.equal(svg.attributes['aria-hidden'], 'true');
+    assert.equal(svg.children.length, KIND_ICON_PATHS[kind].length);
+    for (const child of svg.children) {
+      assert.equal(child.tag, 'path');
+      assert.ok(child.attributes.d);
+    }
+  }
+  assert.equal(createKindIcon(document, 'unknown'), null);
+});
+
+test('横条、筛选、搜索与详情都带类别图标', async () => {
+  const source = await readFile(new URL('../calendar/app.mjs', import.meta.url), 'utf8');
+  const uses = source.match(/createKindIcon\(/g) || [];
+  assert.ok(uses.length >= 4, `图标只出现在 ${uses.length} 处，横条/筛选/搜索/详情都应带上`);
 });

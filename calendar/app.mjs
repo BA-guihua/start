@@ -31,6 +31,8 @@ import {
   weekRowCount,
 } from './core.mjs';
 
+import { createKindIcon } from './icons.mjs';
+
 const DATA_URL = new URL('../data/calendar.json', import.meta.url);
 const STATUS_URL = new URL('../data/calendar-status.json', import.meta.url);
 
@@ -87,7 +89,7 @@ function armorBadges(armors) {
 
 function showDetail(entry) {
   const kind = $('detailKind');
-  kind.textContent = KIND_LABELS[entry.kind] + (entry.predicted ? ' · 预测' : '');
+  kind.replaceChildren(createKindIcon(document, entry.kind), document.createTextNode(KIND_LABELS[entry.kind] + (entry.predicted ? ' · 预测' : '')));
   kind.className = `detail-kind ${entry.kind}`;
 
   $('detailTitle').textContent = entry.title;
@@ -142,7 +144,7 @@ function buildBar(segment) {
 
   const name = el('span', item.title);
   name.className = 'bar-name';
-  button.append(name);
+  button.append(createKindIcon(document, item.kind), name);
 
   const badges = armorBadges(item.armors);
   if (badges) button.append(badges);
@@ -253,9 +255,10 @@ const filterButtons = new Map();
 function buildFilters() {
   const wrap = $('filters');
   for (const kind of KINDS) {
-    const button = el('button', KIND_LABELS[kind]);
+    const button = el('button');
     button.type = 'button';
     button.className = `filter ${kind}`;
+    button.append(createKindIcon(document, kind), document.createTextNode(KIND_LABELS[kind]));
     button.setAttribute('aria-pressed', 'true');
     button.addEventListener('click', () => {
       if (state.enabled.has(kind)) state.enabled.delete(kind);
@@ -282,8 +285,9 @@ function scheduleButton(entry, withArmor) {
   button.type = 'button';
   button.className = 'search-hit';
 
-  const kind = el('span', KIND_LABELS[entry.kind]);
+  const kind = el('span');
   kind.className = `search-kind ${entry.kind}`;
+  kind.append(createKindIcon(document, entry.kind), document.createTextNode(KIND_LABELS[entry.kind]));
 
   const title = el('strong', entry.title);
   title.className = 'search-title';
