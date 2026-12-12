@@ -70,7 +70,7 @@ python scripts/usage_excel_template.py                      # 重新生成模板
 
 1. 将仓库推送到 GitHub（默认分支 `main`）。
 2. 打开 **Settings → Pages**，把 **Source** 设为 **GitHub Actions**。
-3. 推送后 `发布 GitHub Pages` 工作流会先跑测试，通过后发布。
+3. 推送到 `main` 或 `同步数据` 工作流成功完成后，`发布 GitHub Pages` 会先跑测试，通过后自动发布。
 
 ## 与参考站的差异
 
