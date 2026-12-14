@@ -15,6 +15,14 @@ test('首页挂载快捷链接容器与脚本', () => {
   assert.match(html, /assets\/home\.js/);
 });
 
+test('首页提供四个功能入口（含表情包生成）', () => {
+  assert.match(html, /href="calendar\/"/);
+  assert.match(html, /href="gift\/"/);
+  assert.match(html, /href="usage\/"/);
+  assert.match(html, /href="meme\/"/);
+  assert.match(html, /表情包生成/);
+});
+
 test('快捷链接同时展示名称与备注', () => {
   assert.match(script, /createElement\('strong'\)/, '链接名称应放在 strong 里');
   assert.match(script, /createElement\('small'\)/, '链接备注应放在 small 里');
