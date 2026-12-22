@@ -509,3 +509,16 @@ test('横条、筛选、搜索与详情都带类别图标', async () => {
   const uses = source.match(/createKindIcon\(/g) || [];
   assert.ok(uses.length >= 4, `图标只出现在 ${uses.length} 处，横条/筛选/搜索/详情都应带上`);
 });
+
+test('月历预筛使用 monthSpan 的 first/last 边界', async () => {
+  const span = monthSpan('2026-04');
+  assert.ok(span.first && span.last);
+  const hit = entriesOverlapping(
+    [{ kind: 'event', title: '测试活动', start: '2026-04-10', end: '2026-04-20' }],
+    span.first,
+    span.last,
+  );
+  assert.equal(hit.length, 1);
+  const source = await readFile(new URL('../calendar/app.mjs', import.meta.url), 'utf8');
+  assert.match(source, /entriesOverlapping\([^)]*span\.first,\s*span\.last\)/);
+});

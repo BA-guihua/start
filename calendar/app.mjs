@@ -169,7 +169,7 @@ function renderGrid() {
   const today = todayJst();
   const fragment = document.createDocumentFragment();
   const span = monthSpan(state.month);
-  const monthEntries = entriesOverlapping(state.entries, span.start, span.end);
+  const monthEntries = entriesOverlapping(state.entries, span.first, span.last);
 
   const head = el('div', null, 'weekdays');
   head.append(el('span', '类别'), ...WEEKDAYS.map((day) => el('span', `周${day}`)));
