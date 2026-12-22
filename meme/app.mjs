@@ -137,6 +137,7 @@ function renderDropdownList() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'combo-option';
+    btn.dataset.index = String(i);
     btn.setAttribute('role', 'option');
     const selected = state.selectedStudent?.id === student.id;
     btn.setAttribute('aria-selected', selected ? 'true' : 'false');
@@ -163,29 +164,20 @@ function renderDropdownList() {
       btn.append(badge);
     }
     btn.append(idSpan);
-
-    btn.addEventListener('click', () => {
-      selectStudent(student);
-      closeMenu();
-    });
-    btn.addEventListener('mouseenter', () => {
-      state.activeIndex = i;
-      syncActiveOption();
-    });
     frag.append(btn);
   }
 
   elements.comboList.replaceChildren(frag);
 }
 
-function syncActiveOption() {
-  const options = elements.comboList.querySelectorAll('.combo-option');
-  options.forEach((el, idx) => {
-    el.classList.toggle('is-active', idx === state.activeIndex);
-    if (idx === state.activeIndex) {
-      el.scrollIntoView({ block: 'nearest' });
-    }
-  });
+function syncActiveOption({ scroll = false } = {}) {
+  const prev = elements.comboList.querySelector('.combo-option.is-active');
+  const next = elements.comboList.children[state.activeIndex];
+  if (prev && prev !== next) prev.classList.remove('is-active');
+  if (next?.classList.contains('combo-option')) {
+    next.classList.add('is-active');
+    if (scroll) next.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function openMenu() {
@@ -296,18 +288,36 @@ function bindEvents() {
     renderDropdownList();
   });
 
+  elements.comboList.addEventListener('click', (event) => {
+    const option = event.target.closest('button.combo-option[data-index]');
+    if (!option) return;
+    const student = state.filtered[Number(option.dataset.index)];
+    if (!student) return;
+    selectStudent(student);
+    closeMenu();
+  });
+
+  elements.comboList.addEventListener('mouseover', (event) => {
+    const option = event.target.closest('button.combo-option[data-index]');
+    if (!option) return;
+    const index = Number(option.dataset.index);
+    if (index === state.activeIndex) return;
+    state.activeIndex = index;
+    syncActiveOption();
+  });
+
   elements.comboSearch.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (state.filtered.length) {
         state.activeIndex = (state.activeIndex + 1) % state.filtered.length;
-        syncActiveOption();
+        syncActiveOption({ scroll: true });
       }
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (state.filtered.length) {
         state.activeIndex = (state.activeIndex - 1 + state.filtered.length) % state.filtered.length;
-        syncActiveOption();
+        syncActiveOption({ scroll: true });
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();

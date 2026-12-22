@@ -188,15 +188,18 @@ function pickTopOwn(appearances) {
  */
 export function buildStudent(student, entries, rulesForStudent = new Map()) {
   const marksByPeriod = new Map();
+  const entriesByBracket = new Map(BRACKETS.map((bracket) => [bracket, []]));
+  for (const entry of entries.values()) {
+    if (!entry.d) continue;
+    entriesByBracket.get(entry.b)?.push(entry);
+  }
 
   const panels = BRACKETS.map((bracket, index) => {
     const countedPeriods = new Set();
     const rates = [];
     const appearances = [];
 
-    for (const entry of entries.values()) {
-      if (entry.b !== bracket) continue;
-      if (!entry.d) continue;
+    for (const entry of entriesByBracket.get(bracket)) {
       const rule = rulesForStudent.get(entryKey(entry.battle.k, bracket));
       if (!(Number(entry.u) > THRESHOLD) && !rule) continue;
 
@@ -293,6 +296,15 @@ export function rankStudents(results) {
 export async function calculateStatistics({ model, snapshot, firstId, lastId, rules, loadFull }) {
   const selected = selectRange(model, firstId, lastId);
   const allRules = normalizeRules(rules);
+  const rulesByStudent = new Map();
+  for (const rule of allRules) {
+    let list = rulesByStudent.get(rule.student);
+    if (!list) {
+      list = [];
+      rulesByStudent.set(rule.student, list);
+    }
+    list.push(rule);
+  }
   const shards = new Map();
   const results = [];
 
@@ -300,8 +312,7 @@ export async function calculateStatistics({ model, snapshot, firstId, lastId, ru
     const entries = buildEntries(snapshot?.students?.[String(student.id)], model.battleByKey);
     const applied = new Map();
 
-    for (const rule of allRules) {
-      if (rule.student !== student.id) continue;
+    for (const rule of rulesByStudent.get(student.id) ?? []) {
       const battle = model.battleByKey.get(rule.battle);
       if (!battle) throw Error('特殊规则引用了不可用的赛季或分段。');
       const key = entryKey(battle.k, rule.bracket);

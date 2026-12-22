@@ -416,6 +416,131 @@ function armorOrder(record) {
   return ['Light', 'Heavy', 'Special', 'Elastic'].filter((armor) => present.has(armor) && ARMOR_COLORS[armor]);
 }
 
+function fillStudentIdentity(student, overridesFor, styleFor) {
+  const chip = RECRUIT_CHIPS[student.recruit];
+  setCell(
+    overridesFor(2),
+    1,
+    student.recruit || null,
+    chip ? styleFor(2, 1, { fontColor: chip.font, fill: chip.fill }) : undefined,
+  );
+  setCell(
+    overridesFor(2),
+    5,
+    student.name || null,
+    chip ? styleFor(2, 5, { fill: chip.fill }) : undefined,
+  );
+  setCell(overridesFor(9), 1,
+    student.released ? `${String(student.released).replaceAll('-', '/')}实装` : null);
+  setCell(overridesFor(10), 1, student.role || null);
+}
+
+function fillRaidList(student, start, overridesFor, notes) {
+  const visible = student.raidRows.slice(0, LAYOUT.listRows);
+  visible.forEach((record, offset) => {
+    const row = overridesFor(LAYOUT.listStartRow + offset);
+    record.marks.forEach((hits, bracket) => setCell(row, bracket + 1, hits.length ? '✔' : null));
+    const armors = armorOrder(record);
+    const label = battleLabel(record.battle);
+    setCell(row, 5, armors.length
+      ? { runs: [...armors.map((armor) => ({ color: ARMOR_COLORS[armor], text: '▍' })), { text: label }] }
+      : label);
+  });
+  const overflow = student.raidRows.slice(LAYOUT.listRows);
+  if (overflow.length) {
+    notes.push({
+      row: start + LAYOUT.noteRow - 1,
+      text: overflow.map((record) => `${battleLabel(record.battle)}  ${markText(record.marks)}`).join('\n'),
+    });
+  }
+  return visible;
+}
+
+function fillDetailBands(panel, left, start, overridesFor, styleFor, addBar, rateRefs) {
+  for (let band = 0; band < 3; band += 1) {
+    const top = 14 + band * 3;
+    const detail = panel.details?.[band] ?? null;
+    const header = overridesFor(top);
+    const labels = overridesFor(top + 1);
+    const values = overridesFor(top + 2);
+
+    // 没有明细的槽位整条留白：连标签行一起清掉，避免出现「只有表头没有数」。
+    if (!detail) {
+      for (let offset = 0; offset < 5; offset += 1) {
+        setCell(header, left + offset, null);
+        setCell(labels, left + offset, null);
+        setCell(values, left + offset, null);
+      }
+      continue;
+    }
+
+    const armor = ARMOR_COLORS[detail.battle.armor];
+    setCell(header, left,
+      battleLabel(detail.battle, { armor: true }),
+      armor ? styleFor(top, left, { fontColor: armor }) : undefined);
+    setCell(header, left + 2, rate(detail.u));
+    setCell(header, left + 4, rate(detail.p));
+    const valuesRow = start + top + 1;
+    for (let offset = 0; offset < 5; offset += 1) {
+      const value = rate(detail.s?.[offset]);
+      setCell(values, left + offset, value);
+      if (value == null) continue;
+      addBar(`${columnLetter(left + offset)}${valuesRow}`);
+    }
+    // 明细占比整行限制在 0–100：一次覆盖四个面板，重复引用由 Set 去掉。
+    const first = columnLetter(LAYOUT.panelStart);
+    const last = columnLetter(LAYOUT.panelStart + 4 * LAYOUT.panelWidth - 1);
+    rateRefs.push(`${first}${valuesRow}:${last}${valuesRow}`);
+  }
+}
+
+function fillBracketPanels(student, start, proto, styles, styleOfCell, overridesFor, styleFor, addBar, addRate, rateRefs) {
+  student.panels.forEach((panel, bracket) => {
+    const left = LAYOUT.panelStart + bracket * LAYOUT.panelWidth;
+    const rankColumn = left + 4;
+    const [count, average, peak, own] = panel.metrics;
+
+    const rankAt = (offset, column, metric) => {
+      const rank = panel.ranks[metric];
+      const row = overridesFor(offset);
+      if (!rank) {
+        setCell(row, column, null);
+        return;
+      }
+      setCell(row, column, `#${rank[0]}/${rank[1]}`,
+        styles.styleFor(styleOfCell(proto, offset, column), RANK_COLORS[rank[0]] ?? RANK_COLORS[0]));
+    };
+
+    // 四组指标：值在面板左列，名次在 left+4。
+    setCell(overridesFor(4), rankColumn, count ?? 0);
+    rankAt(6, left, 0);
+    rankAt(7, rankColumn, 1);
+    rankAt(9, rankColumn, 2);
+    rankAt(11, rankColumn, 3);
+
+    for (const [offset, metric] of [[8, average], [10, peak], [12, own]]) {
+      const value = rate(metric);
+      setCell(overridesFor(offset), left, value);
+      if (value == null) continue;
+      addRate(`${columnLetter(left)}${start + offset - 1}`);
+    }
+
+    const bestArmor = panel.best && ARMOR_COLORS[panel.best.battle.armor];
+    setCell(overridesFor(10), rankColumn,
+      panel.best ? battleLabel(panel.best.battle, { armor: true }) : null,
+      bestArmor ? styleFor(10, rankColumn, { fontColor: bestArmor }) : undefined);
+    const ownArmor = panel.topOwn && ARMOR_COLORS[panel.topOwn.battle.armor];
+    setCell(overridesFor(12), rankColumn,
+      panel.topOwn ? battleLabel(panel.topOwn.battle, { armor: true }) : null,
+      ownArmor ? styleFor(12, rankColumn, { fontColor: ownArmor }) : undefined);
+
+    // 没有出场记录时「最佳时刻」没有内容，清掉模板标签。
+    if (!count) setCell(overridesFor(13), left, null);
+
+    fillDetailBands(panel, left, start, overridesFor, styleFor, addBar, rateRefs);
+  });
+}
+
 /**
  * 填充「正表」：有出场记录的学生克隆有数据区块，完全没有记录的学生克隆无数据区块。
  * 返回新的工作表 XML 与需要写入批注的条目。
@@ -475,123 +600,10 @@ export function buildMainSheet(sheetXml, students, styles) {
     const styleFor = (offset, column, options) => styles
       .styleForCell(styleOfCell(proto, offset, column), options);
 
-    // —— 身份区：类型 chip、学生名、实装日、定位 ——
-    const chip = RECRUIT_CHIPS[student.recruit];
-    setCell(
-      overridesFor(2),
-      1,
-      student.recruit || null,
-      chip ? styleFor(2, 1, { fontColor: chip.font, fill: chip.fill }) : undefined,
-    );
-    setCell(
-      overridesFor(2),
-      5,
-      student.name || null,
-      chip ? styleFor(2, 5, { fill: chip.fill }) : undefined,
-    );
-    setCell(overridesFor(9), 1,
-      student.released ? `${String(student.released).replaceAll('-', '/')}实装` : null);
-    setCell(overridesFor(10), 1, student.role || null);
-
-    // —— 左侧就业列表（区块内第 11–22 行） ——
-    const visible = student.raidRows.slice(0, LAYOUT.listRows);
-    visible.forEach((record, offset) => {
-      const row = overridesFor(LAYOUT.listStartRow + offset);
-      record.marks.forEach((hits, bracket) => setCell(row, bracket + 1, hits.length ? '✔' : null));
-      const armors = armorOrder(record);
-      const label = battleLabel(record.battle);
-      setCell(row, 5, armors.length
-        ? { runs: [...armors.map((armor) => ({ color: ARMOR_COLORS[armor], text: '▍' })), { text: label }] }
-        : label);
-    });
-    const overflow = student.raidRows.slice(LAYOUT.listRows);
-    if (overflow.length) {
-      notes.push({
-        row: start + LAYOUT.noteRow - 1,
-        text: overflow.map((record) => `${battleLabel(record.battle)}  ${markText(record.marks)}`).join('\n'),
-      });
-    }
-
+    fillStudentIdentity(student, overridesFor, styleFor);
+    const visible = fillRaidList(student, start, overridesFor, notes);
     if (!empty) {
-      student.panels.forEach((panel, bracket) => {
-        const left = LAYOUT.panelStart + bracket * LAYOUT.panelWidth;
-        const rankColumn = left + 4;
-        const [count, average, peak, own] = panel.metrics;
-
-        const rankAt = (offset, column, metric) => {
-          const rank = panel.ranks[metric];
-          const row = overridesFor(offset);
-          if (!rank) {
-            setCell(row, column, null);
-            return;
-          }
-          setCell(row, column, `#${rank[0]}/${rank[1]}`,
-            styles.styleFor(styleOfCell(proto, offset, column), RANK_COLORS[rank[0]] ?? RANK_COLORS[0]));
-        };
-
-        // 四组指标：值在面板左列，名次在 left+4。
-        setCell(overridesFor(4), rankColumn, count ?? 0);
-        rankAt(6, left, 0);
-        rankAt(7, rankColumn, 1);
-        rankAt(9, rankColumn, 2);
-        rankAt(11, rankColumn, 3);
-
-        for (const [offset, metric] of [[8, average], [10, peak], [12, own]]) {
-          const value = rate(metric);
-          setCell(overridesFor(offset), left, value);
-          if (value == null) continue;
-          addRate(`${columnLetter(left)}${start + offset - 1}`);
-        }
-
-        const bestArmor = panel.best && ARMOR_COLORS[panel.best.battle.armor];
-        setCell(overridesFor(10), rankColumn,
-          panel.best ? battleLabel(panel.best.battle, { armor: true }) : null,
-          bestArmor ? styleFor(10, rankColumn, { fontColor: bestArmor }) : undefined);
-        const ownArmor = panel.topOwn && ARMOR_COLORS[panel.topOwn.battle.armor];
-        setCell(overridesFor(12), rankColumn,
-          panel.topOwn ? battleLabel(panel.topOwn.battle, { armor: true }) : null,
-          ownArmor ? styleFor(12, rankColumn, { fontColor: ownArmor }) : undefined);
-
-        // 没有出场记录时「最佳时刻」没有内容，清掉模板标签。
-        if (!count) setCell(overridesFor(13), left, null);
-
-        // —— 三条明细节（第 14–22 行）：场次名 / 比率值 / 五个练度占比 ——
-        for (let band = 0; band < 3; band += 1) {
-          const top = 14 + band * 3;
-          const detail = panel.details?.[band] ?? null;
-          const header = overridesFor(top);
-          const labels = overridesFor(top + 1);
-          const values = overridesFor(top + 2);
-
-          // 没有明细的槽位整条留白：连标签行一起清掉，避免出现「只有表头没有数」。
-          if (!detail) {
-            for (let offset = 0; offset < 5; offset += 1) {
-              setCell(header, left + offset, null);
-              setCell(labels, left + offset, null);
-              setCell(values, left + offset, null);
-            }
-            continue;
-          }
-
-          const armor = ARMOR_COLORS[detail.battle.armor];
-          setCell(header, left,
-            battleLabel(detail.battle, { armor: true }),
-            armor ? styleFor(top, left, { fontColor: armor }) : undefined);
-          setCell(header, left + 2, rate(detail.u));
-          setCell(header, left + 4, rate(detail.p));
-          const valuesRow = start + top + 1;
-          for (let offset = 0; offset < 5; offset += 1) {
-            const value = rate(detail.s?.[offset]);
-            setCell(values, left + offset, value);
-            if (value == null) continue;
-            addBar(`${columnLetter(left + offset)}${valuesRow}`);
-          }
-          // 明细占比整行限制在 0–100：一次覆盖四个面板，重复引用由 Set 去掉。
-          const first = columnLetter(LAYOUT.panelStart);
-          const last = columnLetter(LAYOUT.panelStart + 4 * LAYOUT.panelWidth - 1);
-          rateRefs.push(`${first}${valuesRow}:${last}${valuesRow}`);
-        }
-      });
+      fillBracketPanels(student, start, proto, styles, styleOfCell, overridesFor, styleFor, addBar, addRate, rateRefs);
     }
 
     for (let offset = 1; offset <= LAYOUT.blockRows; offset += 1) {

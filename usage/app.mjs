@@ -54,14 +54,16 @@ const state = {
 
 const $ = (selector) => document.querySelector(selector);
 
+const HTML_ESCAPE_MAP = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
 function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  }[char]));
+  return String(value).replace(/[&<>"']/g, (char) => HTML_ESCAPE_MAP[char]);
 }
 
 function element(tag, className, html) {
@@ -187,12 +189,22 @@ function renderStudents() {
       : '没有 1-20000 名出场率 > 20% 的场次';
     button.innerHTML = avatarHtml(student.id, 'stu-av', 32);
     button.append(name, count);
-    button.addEventListener('click', () => selectStudent(student.id));
     fragment.append(button);
     if (Number(student.id) === state.sid) active = button;
   }
   box.append(fragment);
   if (active) active.scrollIntoView({ block: 'nearest' });
+}
+
+function syncActiveStudent({ scroll = false } = {}) {
+  const sid = state.sid == null ? '' : String(state.sid);
+  let active = null;
+  for (const node of $('#student-list').querySelectorAll('.stu')) {
+    const isActive = node.dataset.id === sid;
+    node.classList.toggle('active', isActive);
+    if (isActive) active = node;
+  }
+  if (scroll && active) active.scrollIntoView({ block: 'nearest' });
 }
 
 function recruitChip(id) {
@@ -288,7 +300,6 @@ function renderRaids() {
     }
 
     button.append(tag, main, right);
-    button.addEventListener('click', () => selectRaid(entry.k));
     fragment.append(button);
   }
   box.append(fragment);
@@ -365,11 +376,12 @@ function refsHtml(entry, student, battle) {
   </div>`;
 }
 
-function renderDetail() {
+function renderDetail(precomputedList = null) {
   const box = $('#detail');
   const student = state.sid == null ? null : studentOf(state.sid);
+  const entries = state.sid != null ? currentEntries() : [];
   const entry = state.sid != null && state.raidKey
-    ? currentEntries().find((item) => item.k === state.raidKey)
+    ? entries.find((item) => item.k === state.raidKey)
     : null;
 
   if (!student) {
@@ -399,7 +411,8 @@ function renderDetail() {
 
   let stat = '';
   if (state.sortBy) {
-    const summary = bracketSummary(visibleEntries(currentEntries(), filterOptions()), state.sortBy, battles());
+    const list = precomputedList ?? visibleEntries(entries, filterOptions());
+    const summary = bracketSummary(list, state.sortBy, battles());
     if (summary) {
       const name = state.sortBy === 'Lunatic难度' ? 'Lunatic' : BR_LABEL[state.sortBy];
       const tip = summary.blocks > summary.periods
@@ -449,13 +462,13 @@ function persist() {
 
 let selectSeq = 0;
 
-async function selectStudent(sid, preferredKey = null) {
+async function selectStudent(sid, preferredKey = null, { scroll = false } = {}) {
   const id = Number(sid);
   if (!state.studentById.has(id)) return;
   const seq = ++selectSeq;
   state.sid = id;
   state.loading = true;
-  renderStudents();
+  syncActiveStudent({ scroll });
   renderRaids();
   try {
     await loadEntries(id);
@@ -472,9 +485,8 @@ async function selectStudent(sid, preferredKey = null) {
   state.raidKey = preferredKey && list.some((entry) => entry.k === preferredKey)
     ? preferredKey
     : (list[0]?.k ?? null);
-  renderStudents();
   renderRaids();
-  renderDetail();
+  renderDetail(list);
   persist();
 }
 
@@ -489,7 +501,7 @@ function rerenderEntries() {
   const list = visibleEntries(currentEntries(), filterOptions());
   if (!list.some((entry) => entry.k === state.raidKey)) state.raidKey = list[0]?.k ?? null;
   renderRaids();
-  renderDetail();
+  renderDetail(list);
 }
 
 let toastTimer = null;
@@ -593,17 +605,26 @@ async function boot() {
       rerenderEntries();
     });
   });
+  $('#student-list').addEventListener('click', (event) => {
+    const button = event.target.closest('button.stu[data-id]');
+    if (button) selectStudent(button.dataset.id);
+  });
+  $('#raid-list').addEventListener('click', (event) => {
+    const button = event.target.closest('button.raid[data-k]');
+    if (button) selectRaid(button.dataset.k);
+  });
   $('#refresh-btn').addEventListener('click', refresh);
   document.addEventListener('keydown', (event) => {
-    if (event.key === '/' && document.activeElement !== $('#search')) {
-      event.preventDefault();
-      $('#search').focus();
-    }
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const active = document.activeElement;
+    if (active === $('#search') || active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.isContentEditable) return;
+    event.preventDefault();
+    $('#search').focus();
   });
 
   const savedId = Number(readStorageText('ba-usage-sid')) || null;
   const savedKey = readStorageText('ba-usage-raid');
-  if (savedId && state.studentById.has(savedId)) await selectStudent(savedId, savedKey);
+  if (savedId && state.studentById.has(savedId)) await selectStudent(savedId, savedKey, { scroll: true });
 }
 
 boot();

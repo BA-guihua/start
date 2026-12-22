@@ -27,6 +27,7 @@ const $ = (id) => document.getElementById(id);
 
 const choices = {};
 let model = null;
+let studentById = new Map();
 let snapshot = null;
 let avatars = null;
 let picking = null;
@@ -51,11 +52,11 @@ function element(tag, className, text) {
 }
 
 function studentBy(id) {
-  return model?.students.find((student) => student.id === Number(id)) ?? null;
+  return studentById.get(Number(id)) ?? null;
 }
 
 function battleBy(key) {
-  return model?.battles.find((battle) => battle.k === key) ?? null;
+  return model?.battleByKey.get(String(key)) ?? null;
 }
 
 function battleOption(battle) {
@@ -109,12 +110,13 @@ function updateSelection() {
   const count = selected?.length ?? 0;
   $('selection-count').textContent = `${count} 名学生`;
   $('roster-panel').hidden = !count;
-  $('roster').replaceChildren();
+  const rosterFrag = document.createDocumentFragment();
   for (const student of selected ?? []) {
     const chip = element('span', 'chip');
     studentContents(chip, student);
-    $('roster').append(chip);
+    rosterFrag.append(chip);
   }
+  $('roster').replaceChildren(rosterFrag);
 
   const issues = model ? coverageIssues(model) : ['数据尚未就绪。'];
   $('export').disabled = !count || exporting || issues.length > 0;
@@ -126,39 +128,20 @@ function updateSelection() {
 function populatePicker() {
   const query = $('search').value.trim().toLocaleLowerCase();
   const found = model.students.filter((student) => studentSearchText(student).includes(query));
-  $('results').replaceChildren();
   if (!found.length) {
-    $('results').append(element('p', null, '没有符合条件的学生'));
+    $('results').replaceChildren(element('p', null, '没有符合条件的学生'));
     return;
   }
+  const frag = document.createDocumentFragment();
   for (const student of found) {
     const button = element('button', 'result');
     button.type = 'button';
+    button.dataset.id = String(student.id);
     studentContents(button, student, `${releaseText(student)} · ${student.id}`);
-    button.addEventListener('click', () => {
-      choices[picking] = student;
-      $('picker').close();
-      message('');
-      updateSelection();
-    });
-    $('results').append(button);
+    frag.append(button);
   }
+  $('results').replaceChildren(frag);
 }
-
-for (const button of document.querySelectorAll('[data-pick]')) {
-  button.addEventListener('click', () => {
-    if (!model) return;
-    picking = button.dataset.pick;
-    $('picker-title').textContent = PICKER_TITLES[picking] ?? '选择学生';
-    $('search').value = '';
-    populatePicker();
-    $('picker').showModal();
-    $('search').focus();
-  });
-}
-
-$('close-picker').addEventListener('click', () => $('picker').close());
-$('search').addEventListener('input', populatePicker);
 
 function renderBrackets() {
   const battle = battleBy($('season').value);
@@ -171,11 +154,9 @@ function renderBrackets() {
   if ([...$('bracket').options].some((option) => option.value === before)) $('bracket').value = before;
 }
 
-$('season').addEventListener('change', renderBrackets);
-
 function renderRules() {
-  $('rule-list').replaceChildren();
   $('rules-count').textContent = `${rules.length} 条规则`;
+  const frag = document.createDocumentFragment();
   for (const rule of rules) {
     const student = studentBy(rule.student);
     const battle = battleBy(rule.battle);
@@ -201,8 +182,9 @@ function renderRules() {
     });
 
     row.append(edit, remove);
-    $('rule-list').append(row);
+    frag.append(row);
   }
+  $('rule-list').replaceChildren(frag);
 }
 
 function editRule(rule) {
@@ -230,9 +212,7 @@ function endEdit() {
   for (const id of ['rule-mark', 'rule-count', 'rule-average']) $(id).checked = true;
 }
 
-$('cancel-rule').addEventListener('click', endEdit);
-
-$('rule-form').addEventListener('submit', (event) => {
+function handleRuleSubmit(event) {
   event.preventDefault();
   if (!choices.rule) {
     $('rule-error').textContent = '请先选择学生。';
@@ -260,7 +240,7 @@ $('rule-form').addEventListener('submit', (event) => {
   saveRules();
   endEdit();
   renderRules();
-});
+}
 
 /** 生成器每次都要拿最新快照，所以固定穿透缓存。 */
 function readJson(path) {
@@ -279,6 +259,7 @@ async function load() {
       throw Error('站点正在发布新版数据，请稍后重新读取。');
     }
     model = prepareModel(catalog);
+    studentById = new Map(model.students.map((student) => [Number(student.id), student]));
     snapshot = compact;
     avatars = createAvatarSheet(avatarIndex, { baseUrl: PAGE });
     message('');
@@ -314,6 +295,7 @@ async function load() {
     updateSelection();
   } catch (error) {
     model = null;
+    studentById = new Map();
     snapshot = null;
     message(`读取失败：${error.message}`, true);
     updateSelection();
@@ -322,9 +304,7 @@ async function load() {
   }
 }
 
-$('reload').addEventListener('click', load);
-
-$('export').addEventListener('click', async () => {
+async function handleExport() {
   if (exporting) return;
   const first = choices.first;
   const last = choices.last;
@@ -351,7 +331,44 @@ $('export').addEventListener('click', async () => {
     exporting = false;
     updateSelection();
   }
-});
+}
 
+function bindEvents() {
+  for (const button of document.querySelectorAll('[data-pick]')) {
+    button.addEventListener('click', () => {
+      if (!model) return;
+      picking = button.dataset.pick;
+      $('picker-title').textContent = PICKER_TITLES[picking] ?? '选择学生';
+      $('search').value = '';
+      populatePicker();
+      $('picker').showModal();
+      $('search').focus();
+    });
+  }
+
+  $('results').addEventListener('click', (event) => {
+    const button = event.target.closest('button.result[data-id]');
+    if (!button) return;
+    const student = studentBy(button.dataset.id);
+    if (!student) return;
+    choices[picking] = student;
+    $('picker').close();
+    message('');
+    updateSelection();
+  });
+
+  $('picker').addEventListener('click', (event) => {
+    if (event.target === $('picker')) $('picker').close();
+  });
+  $('close-picker').addEventListener('click', () => $('picker').close());
+  $('search').addEventListener('input', populatePicker);
+  $('season').addEventListener('change', renderBrackets);
+  $('cancel-rule').addEventListener('click', endEdit);
+  $('rule-form').addEventListener('submit', handleRuleSubmit);
+  $('reload').addEventListener('click', load);
+  $('export').addEventListener('click', handleExport);
+}
+
+bindEvents();
 updateSelection();
 load();

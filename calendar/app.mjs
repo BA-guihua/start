@@ -12,6 +12,7 @@ import {
   barGeometry,
   clampMonth,
   coverageText,
+  entriesOverlapping,
   entryKey,
   formatJstStamp,
   formatRange,
@@ -21,6 +22,7 @@ import {
   monthGrid,
   monthOf,
   monthRange,
+  monthSpan,
   monthTitle,
   normalizeEntries,
   pushHistory,
@@ -51,6 +53,7 @@ function el(tag, text, className) {
 
 const state = {
   entries: [],
+  entryByKey: new Map(),
   updated: '',
   min: '',
   max: '',
@@ -60,6 +63,7 @@ const state = {
 };
 
 let recent = [];
+let searchMatches = [];
 let searchResultsOpen = false;
 
 /* ------------------------------------------------------------------ */
@@ -128,10 +132,12 @@ function buildBar(segment) {
   const { item } = segment;
   const button = el('button');
   button.type = 'button';
+  const key = entryKey(item);
+  button.dataset.key = key;
   button.className = `bar ${item.kind}`;
   if (isShortBar(segment)) button.classList.add('short');
   if (item.predicted) button.classList.add('predicted');
-  if (state.highlighted === entryKey(item)) button.classList.add('highlighted');
+  if (state.highlighted === key) button.classList.add('highlighted');
 
   const { left, width } = barGeometry(segment);
   button.style.left = `${left}%`;
@@ -151,12 +157,10 @@ function buildBar(segment) {
   const badges = armorBadges(item.armors);
   if (badges) button.append(badges);
   if (item.predicted) {
-    const flag = el('span', '预测');
-    flag.className = 'bar-flag';
+    const flag = el('span', '预测', 'bar-flag');
     button.append(flag);
   }
 
-  button.addEventListener('click', () => showDetail(item));
   return button;
 }
 
@@ -164,29 +168,27 @@ function renderGrid() {
   const grid = $('grid');
   const today = todayJst();
   const fragment = document.createDocumentFragment();
+  const span = monthSpan(state.month);
+  const monthEntries = entriesOverlapping(state.entries, span.start, span.end);
 
-  const head = el('div');
-  head.className = 'weekdays';
+  const head = el('div', null, 'weekdays');
   head.append(el('span', '类别'), ...WEEKDAYS.map((day) => el('span', `周${day}`)));
   fragment.append(head);
 
   let selected = null;
   for (const week of monthGrid(state.month)) {
-    const weekNode = el('div');
-    weekNode.className = 'week';
+    const weekNode = el('div', null, 'week');
     const heights = [];
 
     week.forEach((date, index) => {
       const suffix = `${monthOf(date) === state.month ? '' : ' out'}${date === today ? ' today' : ''}`;
       const column = String(index + 2);
 
-      const cell = el('div');
-      cell.className = `cell${suffix}`;
+      const cell = el('div', null, `cell${suffix}`);
       cell.style.gridColumn = column;
 
-      const day = el('time', String(Number(date.slice(8))));
+      const day = el('time', String(Number(date.slice(8))), `day${suffix}`);
       day.dateTime = date;
-      day.className = `day${suffix}`;
       day.style.gridColumn = column;
       day.style.gridRow = '1';
 
@@ -195,17 +197,15 @@ function renderGrid() {
 
     LANES.forEach((lane, laneIndex) => {
       const row = String(laneIndex + 2);
-      const label = el('span', lane.label);
-      label.className = 'lane-label';
+      const label = el('span', lane.label, 'lane-label');
       label.style.gridRow = row;
 
-      const track = el('div');
-      track.className = 'lane';
+      const track = el('div', null, 'lane');
       track.style.gridRow = row;
       track.setAttribute('aria-label', lane.label);
 
       const kinds = new Set(lane.kinds.filter((kind) => state.enabled.has(kind)));
-      const segments = kinds.size ? layoutWeek(weekItems(state.entries, week[0], kinds), week[0]) : [];
+      const segments = kinds.size ? layoutWeek(weekItems(monthEntries, week[0], kinds), week[0]) : [];
       for (const segment of segments) {
         const bar = buildBar(segment);
         if (bar.classList.contains('highlighted')) selected = bar;
@@ -320,22 +320,16 @@ function jumpTo(entry) {
 function paintResults() {
   const box = $('searchResults');
   const query = $('scheduleSearch').value;
-  const matches = searchEntries(state.entries, query);
+  searchMatches = searchEntries(state.entries, query);
   box.replaceChildren(
-    ...matches.map((entry) => {
+    ...searchMatches.map((entry, index) => {
       const button = scheduleButton(entry, true);
+      button.dataset.index = String(index);
       if (state.highlighted === entryKey(entry)) button.setAttribute('aria-current', 'true');
-      button.addEventListener('click', () => {
-        remember(entry);
-        state.highlighted = entryKey(entry);
-        for (const other of box.querySelectorAll('[aria-current]')) other.removeAttribute('aria-current');
-        button.setAttribute('aria-current', 'true');
-        jumpTo(entry);
-      });
       return button;
     }),
   );
-  if (!matches.length) {
+  if (!searchMatches.length) {
     const empty = el('p', query.trim() ? '没有找到匹配的排期。' : '输入学生、首领、护甲或赛季号开始搜索。');
     empty.setAttribute('role', 'status');
     box.append(empty);
@@ -379,15 +373,9 @@ function paintHistory() {
     return;
   }
   box.replaceChildren(
-    ...recent.map((item) => {
+    ...recent.map((item, index) => {
       const button = scheduleButton(item, false);
-      button.addEventListener('click', () => {
-        hideResults();
-        const match =
-          state.entries.find((entry) => entryKey(entry) === entryKey(item)) ||
-          state.entries.find((entry) => entry.kind === item.kind && entry.start === item.start && entry.title === item.title);
-        jumpTo(match || { ...item, season: item.season ?? null, predicted: false, students: [], armors: [], source: 'https://yuzutrends.app/dashboard/jp' });
-      });
+      button.dataset.index = String(index);
       return button;
     }),
   );
@@ -430,6 +418,7 @@ async function load() {
     const entries = normalizeEntries(payload);
     if (!entries.length) throw new Error('排期数据为空');
     state.entries = entries;
+    state.entryByKey = new Map(entries.map((entry) => [entryKey(entry), entry]));
     state.updated = typeof payload.updated === 'string' ? payload.updated : '';
     $('coverage').textContent = coverageText(entries);
     render();
@@ -486,6 +475,37 @@ function bind() {
       const step = event.key === 'ArrowDown' ? 1 : -1;
       choices[Math.max(0, Math.min(index + step, choices.length - 1))].focus();
     }
+  });
+
+  $('grid').addEventListener('click', (event) => {
+    const button = event.target.closest('button.bar[data-key]');
+    if (!button) return;
+    const entry = state.entryByKey.get(button.dataset.key);
+    if (entry) showDetail(entry);
+  });
+
+  results.addEventListener('click', (event) => {
+    const button = event.target.closest('button.search-hit[data-index]');
+    if (!button) return;
+    const entry = searchMatches[Number(button.dataset.index)];
+    if (!entry) return;
+    remember(entry);
+    state.highlighted = entryKey(entry);
+    for (const other of results.querySelectorAll('[aria-current]')) other.removeAttribute('aria-current');
+    button.setAttribute('aria-current', 'true');
+    jumpTo(entry);
+  });
+
+  $('searchHistory').addEventListener('click', (event) => {
+    const button = event.target.closest('button.search-hit[data-index]');
+    if (!button) return;
+    const item = recent[Number(button.dataset.index)];
+    if (!item) return;
+    hideResults();
+    const match =
+      state.entryByKey.get(entryKey(item)) ||
+      state.entries.find((entry) => entry.kind === item.kind && entry.start === item.start && entry.title === item.title);
+    jumpTo(match || { ...item, season: item.season ?? null, predicted: false, students: [], armors: [], source: 'https://yuzutrends.app/dashboard/jp' });
   });
 
   $('clearHistory').addEventListener('click', () => {

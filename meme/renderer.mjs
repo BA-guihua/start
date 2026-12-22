@@ -71,12 +71,7 @@ function drawHeart(ctx, cx, cy, size, rotateRad, color) {
   ctx.restore();
 }
 
-/** 绘制通用手绘气泡底图（1024×1024），并在右下方绘制角色立绘或本地头像卡片。 */
-async function drawFallbackBase(ctx, width, height, student, avatarsMeta) {
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-
-  // 1. 尝试绘制右下方角色立绘（优先在线 CORS 安全立绘，离线或受限时自动回退到本地头像卡）
+async function drawFallbackPortrait(ctx, width, height, student, avatarsMeta) {
   const portrait = await tryLoadExternalPortrait(student.id);
   if (portrait) {
     const pw = portrait.naturalWidth;
@@ -91,77 +86,73 @@ async function drawFallbackBase(ctx, width, height, student, avatarsMeta) {
     ctx.save();
     ctx.drawImage(portrait, dx, dy, dw, dh);
     ctx.restore();
-  } else if (avatarsMeta?.idx?.[String(student.id)] != null) {
-    const sheet = await loadImage(new URL('usage-avatars.webp', DATA_BASE).href);
-    const tileIdx = avatarsMeta.idx[String(student.id)];
-    const cols = avatarsMeta.cols;
-    const tileSize = avatarsMeta.size;
-    const sx = (tileIdx % cols) * tileSize;
-    const sy = Math.floor(tileIdx / cols) * tileSize;
-
-    // 圆形柔边徽章框，避免 64px 头像放大失真
-    const cx = width * 0.63;
-    const cy = height * 0.71;
-    const radius = width * 0.18;
-
-    ctx.save();
-    ctx.fillStyle = '#edf5fe';
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius + 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#2d2422';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(sheet, sx, sy, tileSize, tileSize, cx - radius, cy - radius, radius * 2, radius * 2);
-    ctx.restore();
+    return;
   }
+  if (avatarsMeta?.idx?.[String(student.id)] == null) return;
+  const sheet = await loadImage(new URL('usage-avatars.webp', DATA_BASE).href);
+  const tileIdx = avatarsMeta.idx[String(student.id)];
+  const cols = avatarsMeta.cols;
+  const tileSize = avatarsMeta.size;
+  const sx = (tileIdx % cols) * tileSize;
+  const sy = Math.floor(tileIdx / cols) * tileSize;
 
-  // 2. 左下角标志性双粉红小爱心（与 style_ref 呼应）
-  drawHeart(ctx, width * 0.145, height * 0.695, width * 0.095, -0.22, '#ff7d93');
-  drawHeart(ctx, width * 0.215, height * 0.755, width * 0.062, -0.08, '#ff94a7');
+  // 圆形柔边徽章框，避免 64px 头像放大失真
+  const cx = width * 0.63;
+  const cy = height * 0.71;
+  const radius = width * 0.18;
 
-  // 3. 右下角学生铭牌小胶囊（清晰标注角色名）
-  const label = String(student?.name ?? '');
-  if (label) {
-    ctx.save();
-    ctx.font = '700 32px "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif';
-    const textW = ctx.measureText(label).width;
-    const padX = 28;
-    const pillW = Math.min(width * 0.44, textW + padX * 2);
-    const pillH = 56;
-    const px = width * 0.14;
-    const py = height * 0.875;
-    ctx.fillStyle = '#ffffffeb';
-    ctx.strokeStyle = '#2d2422';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.roundRect(px, py, pillW, pillH, 28);
-    ctx.fill();
-    ctx.stroke();
+  ctx.save();
+  ctx.fillStyle = '#edf5fe';
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#2d2422';
+  ctx.stroke();
 
-    ctx.fillStyle = '#241d1c';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, px + pillW / 2, py + pillH / 2 + 1, pillW - 24);
-    ctx.restore();
-  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(sheet, sx, sy, tileSize, tileSize, cx - radius, cy - radius, radius * 2, radius * 2);
+  ctx.restore();
+}
 
-  // 4. 手绘感粗黑边纯白大气泡（位于画面上方，留出底部宽腹空间与指向人物的尖角）
+function drawStudentNamePill(ctx, width, height, name) {
+  const label = String(name ?? '');
+  if (!label) return;
+  ctx.save();
+  ctx.font = '700 32px "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif';
+  const textW = ctx.measureText(label).width;
+  const padX = 28;
+  const pillW = Math.min(width * 0.44, textW + padX * 2);
+  const pillH = 56;
+  const px = width * 0.14;
+  const py = height * 0.875;
+  ctx.fillStyle = '#ffffffeb';
+  ctx.strokeStyle = '#2d2422';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(px, py, pillW, pillH, 28);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#241d1c';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, px + pillW / 2, py + pillH / 2 + 1, pillW - 24);
+  ctx.restore();
+}
+
+function drawHandDrawnBubble(ctx, w, h) {
   ctx.save();
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#241d1c';
-  ctx.lineWidth = Math.round(width * 0.012);
+  ctx.lineWidth = Math.round(w * 0.012);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  const w = width;
-  const h = height;
   ctx.beginPath();
   // 从左边缘偏下起笔，沿右上、右下包出饱满气泡，在底部约 32% 处向下伸出尖角
   ctx.moveTo(-w * 0.02, h * 0.36);
@@ -176,6 +167,26 @@ async function drawFallbackBase(ctx, width, height, student, avatarsMeta) {
   ctx.fill();
   ctx.stroke();
   ctx.restore();
+}
+
+/** 绘制通用手绘气泡底图（1024×1024），并在右下方绘制角色立绘或本地头像卡片。 */
+async function drawFallbackBase(ctx, width, height, student, avatarsMeta) {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  await drawFallbackPortrait(ctx, width, height, student, avatarsMeta);
+  // 左下角标志性双粉红小爱心（与 style_ref 呼应）
+  drawHeart(ctx, width * 0.145, height * 0.695, width * 0.095, -0.22, '#ff7d93');
+  drawHeart(ctx, width * 0.215, height * 0.755, width * 0.062, -0.08, '#ff94a7');
+  drawStudentNamePill(ctx, width, height, student?.name);
+  drawHandDrawnBubble(ctx, width, height);
+}
+
+async function drawImageBase(canvas, ctx, src) {
+  const baseImg = await loadImage(src);
+  canvas.width = baseImg.naturalWidth || baseImg.width;
+  canvas.height = baseImg.naturalHeight || baseImg.height;
+  ctx.drawImage(baseImg, 0, 0);
 }
 
 /**
@@ -195,17 +206,11 @@ export async function renderGiftCard({
   let mode = 'fallback';
 
   if (customBaseUrl) {
-    const baseImg = await loadImage(customBaseUrl);
-    canvas.width = baseImg.naturalWidth || baseImg.width;
-    canvas.height = baseImg.naturalHeight || baseImg.height;
-    ctx.drawImage(baseImg, 0, 0);
+    await drawImageBase(canvas, ctx, customBaseUrl);
     mode = 'custom';
   } else if (builtInBases[String(student.id)]) {
     const baseHref = new URL(`bases/${builtInBases[String(student.id)]}`, ASSETS_BASE).href;
-    const baseImg = await loadImage(baseHref);
-    canvas.width = baseImg.naturalWidth || baseImg.width;
-    canvas.height = baseImg.naturalHeight || baseImg.height;
-    ctx.drawImage(baseImg, 0, 0);
+    await drawImageBase(canvas, ctx, baseHref);
     mode = 'builtin';
   } else {
     canvas.width = 1024;

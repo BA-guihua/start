@@ -101,21 +101,26 @@ export function plan(targets, gifts, inventory, levels, cap, wide, strategy = 'p
     const start = levels[level] + progress;
     return { student, level, start, end: start, waste: 0, used: [] };
   });
+  const expByRow = rows.map((row) => new Map(gifts.map((gift) => [gift.id, giftExp(row.student, gift)])));
   for (const pass of passes(wide, strategy)) {
     for (const [index, row] of rows.entries()) {
       const need = capExp - row.end;
       if (need <= 0) continue;
-      const choices = gifts
-        .filter((gift) => remaining[gift.id] > 0)
-        .map((gift) => ({ gift, exp: giftExp(row.student, gift) }))
-        .filter((choice) => inPass(choice.gift, choice.exp, pass))
-        .map((choice) => ({
-          ...choice,
-          competition: rows.slice(index + 1).filter(
-            (later) => later.end < capExp && eligible(choice.gift, giftExp(later.student, choice.gift), wide),
-          ).length,
-        }))
-        .sort((a, b) => a.competition - b.competition || b.exp - a.exp);
+      const rowExp = expByRow[index];
+      const choices = [];
+      for (const gift of gifts) {
+        if (!(remaining[gift.id] > 0)) continue;
+        const exp = rowExp.get(gift.id);
+        if (!inPass(gift, exp, pass)) continue;
+        let competition = 0;
+        for (let laterIndex = index + 1; laterIndex < rows.length; laterIndex += 1) {
+          if (rows[laterIndex].end < capExp && eligible(gift, expByRow[laterIndex].get(gift.id), wide)) {
+            competition += 1;
+          }
+        }
+        choices.push({ gift, exp, competition });
+      }
+      choices.sort((a, b) => a.competition - b.competition || b.exp - a.exp);
       if (!choices.length) continue;
       const { earned, used } = chooseGifts(choices, remaining, need);
       row.end += Math.min(need, earned);

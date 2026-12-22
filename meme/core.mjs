@@ -48,6 +48,18 @@ export function buildStudentAliases(student) {
   return aliases.map(normalizeQuery).filter(Boolean);
 }
 
+const studentAliasCache = new WeakMap();
+
+function cachedStudentAliases(student) {
+  if (!student || typeof student !== 'object') return buildStudentAliases(student);
+  let aliases = studentAliasCache.get(student);
+  if (!aliases) {
+    aliases = buildStudentAliases(student);
+    studentAliasCache.set(student, aliases);
+  }
+  return aliases;
+}
+
 /**
  * 按关键词过滤并排序学生列表：
  * - 空搜索时：有内置 Q 版底图的学生排在最前，其余按实装顺序倒序（新学生靠前）
@@ -68,7 +80,7 @@ export function filterStudents(students, query, builtInBases = {}) {
 
   const scored = [];
   for (const student of students) {
-    const aliases = buildStudentAliases(student);
+    const aliases = cachedStudentAliases(student);
     let rank = 0;
     for (const alias of aliases) {
       if (alias === qn) {
@@ -271,6 +283,117 @@ export function splitItemsByWidth(n, widths, gapX = 6) {
   return bestCounts ?? [n];
 }
 
+function resolveBandMetrics(scale, bubbleBottom, l3Heavy) {
+  if (!l3Heavy) {
+    return {
+      rowBandsY: [
+        [Math.round(14 * scale), Math.round(134 * scale)],
+        [Math.round(142 * scale), Math.round(262 * scale)],
+        [Math.round(270 * scale), Math.round(390 * scale)],
+      ],
+      faceSize: Math.round(120 * scale),
+      eqW: Math.round(56 * scale),
+      eqH: Math.round(42 * scale),
+      defaultSlotW: Math.round(146 * scale),
+      defaultSlotH: Math.round(126 * scale),
+    };
+  }
+  const topPad = Math.round(10 * scale);
+  const r1H = Math.round(102 * scale);
+  const r2H = Math.round(102 * scale);
+  const gapY = Math.round(6 * scale);
+  const r1Y0 = topPad;
+  const r1Y1 = topPad + r1H;
+  const r2Y0 = r1Y1 + gapY;
+  const r2Y1 = r2Y0 + r2H;
+  const r3Y0 = r2Y1 + gapY;
+  const r3Y1 = Math.min(Math.round(396 * scale), bubbleBottom - Math.round(26 * scale));
+  return {
+    rowBandsY: [
+      [r1Y0, r1Y1],
+      [r2Y0, r2Y1],
+      [r3Y0, Math.max(r3Y0 + Math.round(60 * scale), r3Y1)],
+    ],
+    faceSize: Math.round(102 * scale),
+    eqW: Math.round(50 * scale),
+    eqH: Math.round(38 * scale),
+    defaultSlotW: Math.round(122 * scale),
+    defaultSlotH: Math.round(102 * scale),
+  };
+}
+
+function layoutRowSlots({
+  mask, width, height, y0, y1, count, scale, giftStartX, defaultSlotW, defaultSlotH,
+}) {
+  const yc = Math.floor((y0 + y1) / 2);
+  if (count === 0) return { yc, slots: [] };
+
+  const bandH = y1 - y0;
+  const maxSubrows = count <= 5 ? 1 : (count <= 18 ? 2 : 3);
+  let bestPlan = null;
+
+  for (let numSr = 1; numSr <= maxSubrows; numSr += 1) {
+    if (numSr > count) continue;
+    const gapX = Math.max(5, Math.round((numSr === 1 ? 14 : 6) * scale));
+    const subGapY = numSr > 1 ? Math.round(6 * scale) : 0;
+    const maxSubH = (bandH - subGapY * (numSr - 1)) / numSr;
+    const candHs = numSr === 1
+      ? [maxSubH]
+      : [1.0, 0.90, 0.82, 0.74].map((f) => maxSubH * f);
+
+    for (const subH of candHs) {
+      const totalH = subH * numSr + subGapY * (numSr - 1);
+      const startY = y0 + (bandH - totalH) * (numSr > 1 ? 0.25 : 0.5);
+      const subYcs = [];
+      const subAvailWs = [];
+
+      for (let i = 0; i < numSr; i += 1) {
+        const syc = Math.round(startY + subH * (i + 0.5) + subGapY * i);
+        subYcs.push(syc);
+        const [, srRight] = rowSafeXRange(mask, width, height, syc, Math.floor(subH * 0.44), Math.round(20 * scale));
+        subAvailWs.push(Math.max(80, srRight - giftStartX));
+      }
+
+      const counts = splitItemsByWidth(count, subAvailWs, gapX);
+      let minW = defaultSlotW;
+      for (let i = 0; i < counts.length; i += 1) {
+        const c = counts[i];
+        const avail = (subAvailWs[i] - gapX * Math.max(0, c - 1)) / c;
+        if (avail < minW) minW = avail;
+      }
+      const maxSlotH = Math.min(defaultSlotH, subH);
+      const effSize = Math.min(minW, maxSlotH);
+
+      if (!bestPlan || effSize > bestPlan.effSize) {
+        bestPlan = {
+          subYcs,
+          counts,
+          slotW: Math.max(12, Math.floor(minW)),
+          slotH: Math.max(12, Math.floor(maxSlotH)),
+          gapX,
+          effSize,
+        };
+      }
+    }
+  }
+
+  const slots = [];
+  for (let srI = 0; srI < bestPlan.counts.length; srI += 1) {
+    const syc = bestPlan.subYcs[srI];
+    let curX = giftStartX;
+    for (let j = 0; j < bestPlan.counts[srI]; j += 1) {
+      slots.push({
+        cx: curX + Math.floor(bestPlan.slotW / 2),
+        cy: syc,
+        maxW: bestPlan.slotW,
+        maxH: bestPlan.slotH,
+      });
+      curX += bestPlan.slotW + bestPlan.gapX;
+    }
+  }
+  return { yc, slots };
+}
+
 /**
  * 依据气泡内廓与三层礼物数量，计算表情、等号及每层每件礼物的精确排版坐标。
  */
@@ -288,132 +411,27 @@ export function computeBubbleLayout(mask, width, height, layerCounts) {
   const faceCx = Math.round(124 * scale);
   const eqCx = Math.round(214 * scale);
   const giftStartX = Math.round(262 * scale);
+  const metrics = resolveBandMetrics(scale, bubbleBottom, (layerCounts[2] || 0) > 5);
 
-  const l3Heavy = (layerCounts[2] || 0) > 5;
-  let rowBandsY;
-  let faceSize;
-  let eqW;
-  let eqH;
-  let defaultSlotW;
-  let defaultSlotH;
-
-  if (!l3Heavy) {
-    rowBandsY = [
-      [Math.round(14 * scale), Math.round(134 * scale)],
-      [Math.round(142 * scale), Math.round(262 * scale)],
-      [Math.round(270 * scale), Math.round(390 * scale)],
-    ];
-    faceSize = Math.round(120 * scale);
-    eqW = Math.round(56 * scale);
-    eqH = Math.round(42 * scale);
-    defaultSlotW = Math.round(146 * scale);
-    defaultSlotH = Math.round(126 * scale);
-  } else {
-    const topPad = Math.round(10 * scale);
-    const r1H = Math.round(102 * scale);
-    const r2H = Math.round(102 * scale);
-    const gapY = Math.round(6 * scale);
-    const r1Y0 = topPad;
-    const r1Y1 = topPad + r1H;
-    const r2Y0 = r1Y1 + gapY;
-    const r2Y1 = r2Y0 + r2H;
-    const r3Y0 = r2Y1 + gapY;
-    const r3Y1 = Math.min(Math.round(396 * scale), bubbleBottom - Math.round(26 * scale));
-    rowBandsY = [
-      [r1Y0, r1Y1],
-      [r2Y0, r2Y1],
-      [r3Y0, Math.max(r3Y0 + Math.round(60 * scale), r3Y1)],
-    ];
-    faceSize = Math.round(102 * scale);
-    eqW = Math.round(50 * scale);
-    eqH = Math.round(38 * scale);
-    defaultSlotW = Math.round(122 * scale);
-    defaultSlotH = Math.round(102 * scale);
-  }
-
-  const rows = [];
-  for (let rowIdx = 0; rowIdx < 3; rowIdx += 1) {
-    const [y0, y1] = rowBandsY[rowIdx];
-    const yc = Math.floor((y0 + y1) / 2);
-    const bandH = y1 - y0;
-    const n = layerCounts[rowIdx] || 0;
-
-    if (n === 0) {
-      rows.push({ yc, slots: [] });
-      continue;
-    }
-
-    const maxSubrows = n <= 5 ? 1 : (n <= 18 ? 2 : 3);
-    let bestPlan = null;
-
-    for (let numSr = 1; numSr <= maxSubrows; numSr += 1) {
-      if (numSr > n) continue;
-      const gapX = Math.max(5, Math.round((numSr === 1 ? 14 : 6) * scale));
-      const subGapY = numSr > 1 ? Math.round(6 * scale) : 0;
-      const maxSubH = (bandH - subGapY * (numSr - 1)) / numSr;
-      const candHs = numSr === 1
-        ? [maxSubH]
-        : [1.0, 0.90, 0.82, 0.74].map((f) => maxSubH * f);
-
-      for (const subH of candHs) {
-        const totalH = subH * numSr + subGapY * (numSr - 1);
-        const startY = y0 + (bandH - totalH) * (numSr > 1 ? 0.25 : 0.5);
-        const subYcs = [];
-        const subAvailWs = [];
-
-        for (let i = 0; i < numSr; i += 1) {
-          const syc = Math.round(startY + subH * (i + 0.5) + subGapY * i);
-          subYcs.push(syc);
-          const [, srRight] = rowSafeXRange(mask, width, height, syc, Math.floor(subH * 0.44), Math.round(20 * scale));
-          subAvailWs.push(Math.max(80, srRight - giftStartX));
-        }
-
-        const counts = splitItemsByWidth(n, subAvailWs, gapX);
-        let minW = defaultSlotW;
-        for (let i = 0; i < counts.length; i += 1) {
-          const c = counts[i];
-          const avail = (subAvailWs[i] - gapX * Math.max(0, c - 1)) / c;
-          if (avail < minW) minW = avail;
-        }
-        const maxSlotH = Math.min(defaultSlotH, subH);
-        const effSize = Math.min(minW, maxSlotH);
-
-        if (!bestPlan || effSize > bestPlan.effSize) {
-          bestPlan = {
-            subYcs,
-            counts,
-            slotW: Math.max(12, Math.floor(minW)),
-            slotH: Math.max(12, Math.floor(maxSlotH)),
-            gapX,
-            effSize,
-          };
-        }
-      }
-    }
-
-    const slots = [];
-    for (let srI = 0; srI < bestPlan.counts.length; srI += 1) {
-      const syc = bestPlan.subYcs[srI];
-      let curX = giftStartX;
-      for (let j = 0; j < bestPlan.counts[srI]; j += 1) {
-        slots.push({
-          cx: curX + Math.floor(bestPlan.slotW / 2),
-          cy: syc,
-          maxW: bestPlan.slotW,
-          maxH: bestPlan.slotH,
-        });
-        curX += bestPlan.slotW + bestPlan.gapX;
-      }
-    }
-    rows.push({ yc, slots });
-  }
+  const rows = metrics.rowBandsY.map(([y0, y1], rowIdx) => layoutRowSlots({
+    mask,
+    width,
+    height,
+    y0,
+    y1,
+    count: layerCounts[rowIdx] || 0,
+    scale,
+    giftStartX,
+    defaultSlotW: metrics.defaultSlotW,
+    defaultSlotH: metrics.defaultSlotH,
+  }));
 
   return {
     faceCx,
     eqCx,
-    faceSize,
-    eqW,
-    eqH,
+    faceSize: metrics.faceSize,
+    eqW: metrics.eqW,
+    eqH: metrics.eqH,
     rows,
   };
 }

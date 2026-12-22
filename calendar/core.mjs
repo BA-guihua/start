@@ -375,8 +375,13 @@ function armorSearchText(armor) {
   return [type, ARMOR_LABELS[type], ARMOR_ALIASES[type], armor.difficulty].filter(Boolean).join(' ');
 }
 
+const searchTextCache = new WeakMap();
+
 /** 一条排期参与搜索的全部文本（已归一化）。 */
 export function entrySearchText(entry) {
+  if (entry && typeof entry === 'object' && searchTextCache.has(entry)) {
+    return searchTextCache.get(entry);
+  }
   const fields = [
     entry.title,
     entry.titleEn,
@@ -388,7 +393,9 @@ export function entrySearchText(entry) {
     ...(entry.students || []).map((student) => student.name),
     ...(entry.armors || []).map(armorSearchText),
   ];
-  return normalizeText(fields.filter(Boolean).join(' '));
+  const text = normalizeText(fields.filter(Boolean).join(' '));
+  if (entry && typeof entry === 'object') searchTextCache.set(entry, text);
+  return text;
 }
 
 /**

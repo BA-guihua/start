@@ -1,9 +1,9 @@
 import { UNIVERSAL_GIFT, plan, planWithoutInventory } from './planner.mjs';
-import { findGiftRows, readGiftQuantity } from './scan.mjs';
+import { exportPlanPng } from './export.mjs';
+import { scanInventoryScreenshot } from './ocr.mjs';
 import { readJson } from '../assets/data.mjs';
 import { formatBeijingTime } from '../assets/time.mjs';
 import { readStorageJson, writeStorageJson } from '../assets/storage.mjs';
-import { canvasToPngBlob, downloadBlob } from '../assets/download.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DATA = new URL('../data/', import.meta.url);
@@ -37,11 +37,11 @@ function sanitizeState(raw) {
 let state = sanitizeState(readStorageJson(STORAGE_KEY));
 
 let students = new Map();
+let studentsNewestFirst = [];
 let gifts = [];
+let orderedGifts = [];
 let levels = [];
 let exportPlan = null;
-let renderInventory = () => {};
-let worker = null;
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -163,11 +163,13 @@ function renderMatches() {
   panel.hidden = !box.contains(document.activeElement);
   if (panel.hidden) return;
   const query = normalize($('student').value);
-  const available = [...students.values()]
-    .reverse()
-    .filter((student) => normalize(`${student.name} ${student.search}`).includes(query)
-      && !state.targets.some((target) => target.id === student.id));
-  panel.replaceChildren(...available.map((student) => {
+  const selectedIds = new Set(state.targets.map((target) => target.id));
+  const atLimit = state.targets.length >= MAX_TARGETS;
+  const fragment = document.createDocumentFragment();
+  let matched = 0;
+  for (const { student, searchText } of studentsNewestFirst) {
+    if (selectedIds.has(student.id) || (query && !searchText.includes(query))) continue;
+    matched += 1;
     const button = actionButton(student.name, () => {
       state.targets.push({ id: student.id, level: 1, progress: 0 });
       $('student').value = '';
@@ -177,10 +179,14 @@ function renderMatches() {
       panel.hidden = true;
     });
     button.prepend(avatar(student));
-    button.disabled = state.targets.length >= MAX_TARGETS;
-    return button;
-  }));
-  if (!available.length) panel.textContent = '没有匹配的学生。';
+    button.disabled = atLimit;
+    fragment.append(button);
+  }
+  if (!matched) {
+    panel.textContent = '没有匹配的学生。';
+    return;
+  }
+  panel.replaceChildren(fragment);
 }
 
 function renderTargets() {
@@ -237,21 +243,21 @@ function renderTargets() {
 
 function renderInventoryList() {
   const query = normalize($('gift').value);
-  const ordered = [...gifts].sort((a, b) => Number(isPurple(a)) - Number(isPurple(b)));
-  $('inventory').replaceChildren(...ordered
-    .filter((gift) => normalize(gift.name).includes(query))
-    .map((gift) => {
-      const label = element('label');
-      label.className = isPurple(gift) ? 'gift-purple' : 'gift-gold';
-      const name = element('span', gift.name);
-      name.className = 'gift-name';
-      const icon = giftIcon(gift);
-      if (icon) name.prepend(icon);
-      label.append(name, numberField(state.inventory[gift.id] || 0, 0, 999999, (value) => {
-        state.inventory[gift.id] = value;
-      }));
-      return label;
+  const fragment = document.createDocumentFragment();
+  for (const { gift, searchName, purple } of orderedGifts) {
+    if (query && !searchName.includes(query)) continue;
+    const label = element('label');
+    label.className = purple ? 'gift-purple' : 'gift-gold';
+    const name = element('span', gift.name);
+    name.className = 'gift-name';
+    const icon = giftIcon(gift);
+    if (icon) name.prepend(icon);
+    label.append(name, numberField(state.inventory[gift.id] || 0, 0, 999999, (value) => {
+      state.inventory[gift.id] = value;
     }));
+    fragment.append(label);
+  }
+  $('inventory').replaceChildren(fragment);
 }
 
 function levelText(row) {
@@ -337,147 +343,25 @@ function calculate() {
 async function exportPng() {
   const current = exportPlan;
   if (!current) return;
-  const { rows, summary, cap, wide, strategy, noInventory, unused, unusedTitle, emptyUnused } = current;
-  const blocks = rows.map((row, index) => ({
-    student: row.student,
-    title: `${index + 1}. ${row.student.name}   ${levelText(row)}`,
-    description: progressText(row),
-    items: row.used,
-    empty: '本次未分配礼物',
-  }));
-  blocks.push({ title: unusedTitle, items: unused, empty: emptyUnused });
-
   $('export').disabled = true;
   $('exportStatus').textContent = '正在生成图片…';
   try {
-    const usedGifts = new Map(blocks.flatMap((block) => block.items.map(({ gift }) => [gift.id, gift])));
-    const icons = new Map();
-    const portraits = new Map();
-    const load = async (image, destination, id) => {
-      if (!image) return;
-      try {
-        await image.decode();
-        destination.set(id, image);
-      } catch {
-        /* 图标跨域不可读时退回文字 */
-      }
-    };
-    const pending = [
-      ...[...usedGifts.values()].map((gift) => load(giftIcon(gift, true), icons, gift.id)),
-      ...rows.map(({ student }) => load(avatar(student, true), portraits, student.id)),
-    ];
-    let timer;
-    await Promise.race([
-      Promise.all(pending),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, 3500);
-      }),
-    ]);
-    clearTimeout(timer);
-    if (exportPlan !== current) return;
-
-    const canvas = document.createElement('canvas');
-    const width = 960;
-    const pad = 44;
-    const columns = 3;
-    const gap = 8;
-    const cardHeight = 42;
-    const inset = 18;
-    const cardWidth = (width - 2 * (pad + inset) - (columns - 1) * gap) / columns;
-    const heights = blocks.map((block) => (block.items.length
-      ? 96 + Math.ceil(block.items.length / columns) * (cardHeight + gap)
-      : 114));
-    canvas.width = width;
-    canvas.height = 180 + heights.reduce((sum, height) => sum + height + 12, 0);
-    const ctx = canvas.getContext('2d');
-    const write = (text, x, y, size, color, bold = false, maxWidth = width - x - pad) => {
-      ctx.font = `${bold ? '700 ' : '400 '}${size}px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif`;
-      ctx.fillStyle = color;
-      ctx.fillText(text, x, y, maxWidth);
-    };
-    const box = (x, y, w, h, radius, color) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, radius);
-      ctx.fill();
-    };
-
-    ctx.fillStyle = '#eaf2fc';
-    ctx.fillRect(0, 0, width, canvas.height);
-    write('蔚蓝档案 · 礼物分配方案', pad, 61, 38, '#182f4f', true);
-    write(summary, pad, 97, 22, '#306fae');
-    write(
-      `${cap} 级封顶 · ${wide ? (strategy === 'global' ? '全局提升' : '优先提升') : '金礼 60，紫礼 240'}${noInventory ? ' · 按礼物种类推荐' : ''}`,
-      pad, 128, 20, '#526d89',
-    );
-    let y = 151;
-    blocks.forEach((block, index) => {
-      box(pad, y, width - pad * 2, heights[index], 13, '#fff');
-      const x = pad + inset;
-      if (block.student) {
-        const portrait = portraits.get(block.student.id);
-        if (portrait) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.roundRect(x, y + 10, 32, 32, 7);
-          ctx.clip();
-          ctx.drawImage(portrait, x, y + 10, 32, 32);
-          ctx.restore();
-        } else {
-          box(x, y + 10, 32, 32, 7, '#e2edf8');
-          write(block.student.name[0], x + 7, y + 33, 18, '#526d89', true);
-        }
-      }
-      write(block.title, x + (block.student ? 42 : 0), y + 33, 24, '#182f4f', true);
-      if (block.description) write(block.description, pad + inset, y + 61, 18, '#526d89');
-      if (!block.items.length) write(block.empty, pad + inset, y + (block.description ? 91 : 66), 16, '#526d89');
-      block.items.forEach(({ gift, n, exp }, position) => {
-        const itemX = pad + inset + (position % columns) * (cardWidth + gap);
-        const top = y + 77 + Math.floor(position / columns) * (cardHeight + gap);
-        box(itemX, top, cardWidth, cardHeight, 7, isPurple(gift) ? '#f0e9fa' : '#fff0dc');
-        const icon = icons.get(gift.id);
-        if (icon) ctx.drawImage(icon, itemX + 7, top + 6, 30, 30);
-        const offset = icon ? 43 : 10;
-        const meta = giftMeta({ n, exp });
-        ctx.font = '700 16px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
-        const metaWidth = meta ? ctx.measureText(meta).width : 0;
-        write(gift.name.replace(/\s+/g, ' '), itemX + offset, top + 27, 16, '#182f4f', true,
-          cardWidth - offset - 9 - (meta ? metaWidth + 7 : 0));
-        if (meta) write(meta, itemX + cardWidth - 9 - metaWidth, top + 27, 16, '#526d89', true, metaWidth + 1);
-      });
-      y += heights[index] + 12;
+    const exported = await exportPlanPng({
+      plan: current,
+      isCurrent: () => exportPlan === current,
+      giftIcon,
+      avatar,
+      isPurple,
+      giftMeta,
+      levelText,
+      progressText,
     });
-
-    const blob = await canvasToPngBlob(canvas, 'PNG unavailable');
-    if (exportPlan !== current) return;
-    downloadBlob(blob, '礼物分配方案.png');
-    $('exportStatus').textContent = '已生成 PNG 下载。';
+    if (exported) $('exportStatus').textContent = '已生成 PNG 下载。';
   } catch {
     if (exportPlan === current) $('exportStatus').textContent = '无法导出图片。';
   } finally {
     if (exportPlan === current) $('export').disabled = false;
   }
-}
-
-async function getWorker() {
-  if (worker) return worker;
-  if (!globalThis.Tesseract) {
-    await new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = new URL('tesseract.min.js', VENDOR).href;
-      script.onload = resolve;
-      script.onerror = reject;
-      document.head.append(script);
-    });
-  }
-  worker = await globalThis.Tesseract.createWorker('eng', 1, {
-    workerPath: new URL('worker.min.js', VENDOR).href,
-    corePath: new URL('core', VENDOR).href,
-    langPath: new URL('lang', VENDOR).href,
-    gzip: true,
-  });
-  await worker.setParameters({ tessedit_char_whitelist: 'xX0123456789', tessedit_pageseg_mode: '7' });
-  return worker;
 }
 
 async function scanScreenshot() {
@@ -488,57 +372,31 @@ async function scanScreenshot() {
   scan.disabled = true;
   file.disabled = true;
   $('ocrStatus').textContent = '正在查找截图中的礼物格…';
-  let source;
   try {
-    source = await createImageBitmap(screenshot);
-    const frame = document.createElement('canvas');
-    frame.width = source.width;
-    frame.height = source.height;
-    const frameCtx = frame.getContext('2d', { willReadFrequently: true });
-    frameCtx.drawImage(source, 0, 0);
-
-    const templates = Object.entries(await readData('gift-templates.json'))
-      .map(([id, value]) => [id, Uint8Array.from(atob(value), (char) => char.charCodeAt(0))]);
-
-    const pixels = frameCtx.getImageData(0, 0, frame.width, frame.height);
-    const rows = findGiftRows(pixels.data, pixels.width, pixels.height, templates);
-    const cells = rows.flatMap((row) => row.cells.map((cell) => ({ ...cell, y: row.y })));
-    if (!cells.length) {
+    const result = await scanInventoryScreenshot({
+      screenshot,
+      vendorBase: VENDOR,
+      readTemplates: () => readData('gift-templates.json'),
+      onProgress: (done, total) => {
+        $('ocrStatus').textContent = `正在读取数量（${done} / ${total}）…`;
+      },
+    });
+    if (result.status === 'no-cells') {
       $('ocrStatus').textContent = '没有找到匹配的完整礼物格。请使用完整截图，或保留右侧五列礼物。';
       return;
     }
-
-    const engine = await getWorker();
-    const pending = new Map();
-    const conflicts = new Set();
-    const crop = document.createElement('canvas');
-    const cropCtx = crop.getContext('2d');
-    for (const [index, cell] of cells.entries()) {
-      $('ocrStatus').textContent = `正在读取数量（${index + 1} / ${cells.length}）…`;
-      const count = await readGiftQuantity(pixels, cell, async (data, width, height) => {
-        crop.width = width;
-        crop.height = height;
-        cropCtx.putImageData(new ImageData(data, width, height), 0, 0);
-        return (await engine.recognize(crop)).data;
-      });
-      if (count === null) continue;
-      if (pending.has(cell.id) && pending.get(cell.id) !== count) conflicts.add(cell.id);
-      pending.set(cell.id, count);
-    }
-    for (const id of conflicts) pending.delete(id);
-    if (!pending.size) {
+    if (result.status === 'no-counts') {
       $('ocrStatus').textContent = '找到了礼物格，但没有读到可用的数量。请换一张清晰截图。';
       return;
     }
     if (state.noInventory) return;
-    for (const [id, count] of pending) state.inventory[id] = count;
+    for (const [id, count] of result.pending) state.inventory[id] = count;
     save();
-    renderInventory();
-    $('ocrStatus').textContent = `已更新 ${pending.size} 种礼物。${cells.length > pending.size ? ` 有 ${cells.length - pending.size} 格未写入。` : ''}`;
+    renderInventoryList();
+    $('ocrStatus').textContent = `已更新 ${result.pending.size} 种礼物。${result.cellCount > result.pending.size ? ` 有 ${result.cellCount - result.pending.size} 格未写入。` : ''}`;
   } catch {
     $('ocrStatus').textContent = '整图识别失败。请确认截图可正常读取，再重试。';
   } finally {
-    source?.close();
     scan.disabled = false;
     file.disabled = false;
   }
@@ -552,7 +410,18 @@ async function init() {
     loadStatus(),
   ]);
   students = new Map(rosterData.students.map((student) => [student.id, student]));
+  studentsNewestFirst = [...rosterData.students].reverse().map((student) => ({
+    student,
+    searchText: normalize(`${student.name} ${student.search}`),
+  }));
   gifts = itemData.items;
+  orderedGifts = [...gifts]
+    .sort((a, b) => Number(isPurple(a)) - Number(isPurple(b)))
+    .map((gift) => ({
+      gift,
+      purple: isPurple(gift),
+      searchName: normalize(gift.name),
+    }));
   levels = levelData.levels;
 
   const known = new Set(gifts.map((gift) => gift.id));
@@ -616,9 +485,8 @@ async function init() {
     }
   };
 
-  renderInventory = renderInventoryList;
   renderTargets();
-  renderInventory();
+  renderInventoryList();
 
   $('calculate').onclick = calculate;
   $('export').onclick = exportPng;
