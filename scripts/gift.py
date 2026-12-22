@@ -33,13 +33,8 @@ from pipeline_common import (
     PipelineError,
     fetch_cached,
     fetch_cached_json,
-    make_status,
-    now_iso,
-    read_status,
-    status_counts,
-    status_last_success,
+    run_pipeline_with_status,
     write_json,
-    write_status,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -148,17 +143,21 @@ def bilinear(pixels: Any, width: int, height: int, x: float, y: float) -> tuple[
     top = int(y)
     fx = x - left
     fy = y - top
-
-    def at(column: int, row: int) -> Sequence[int]:
-        return pixels[min(max(column, 0), width - 1), min(max(row, 0), height - 1)]
-
-    near = at(left, top)
-    right = at(left + 1, top)
-    below = at(left, top + 1)
-    corner = at(left + 1, top + 1)
+    max_x = width - 1
+    max_y = height - 1
+    left_c = min(max(left, 0), max_x)
+    right_c = min(max(left + 1, 0), max_x)
+    top_c = min(max(top, 0), max_y)
+    bottom_c = min(max(top + 1, 0), max_y)
+    near = pixels[left_c, top_c]
+    right = pixels[right_c, top_c]
+    below = pixels[left_c, bottom_c]
+    corner = pixels[right_c, bottom_c]
+    inv_fx = 1 - fx
+    inv_fy = 1 - fy
     return tuple(  # type: ignore[return-value]
-        (near[channel] * (1 - fx) + right[channel] * fx) * (1 - fy)
-        + (below[channel] * (1 - fx) + corner[channel] * fx) * fy
+        (near[channel] * inv_fx + right[channel] * fx) * inv_fy
+        + (below[channel] * inv_fx + corner[channel] * fx) * fy
         for channel in range(4)
     )
 
@@ -173,12 +172,13 @@ def sample_template(icon: Any, transform: Mapping[str, float], background: Seque
     for index, (dx, dy) in enumerate(SAMPLE_POINTS):
         red, green, blue, alpha = bilinear(pixels, width, height, (dx - offset_x) / scale, (dy - offset_y) / scale)
         weight = alpha / 255
+        inv_weight = 1 - weight
         base = background[index]
-        out += bytes(
+        out.extend(
             (
-                round(red * weight + base[0] * (1 - weight)),
-                round(green * weight + base[1] * (1 - weight)),
-                round(blue * weight + base[2] * (1 - weight)),
+                round(red * weight + base[0] * inv_weight),
+                round(green * weight + base[1] * inv_weight),
+                round(blue * weight + base[2] * inv_weight),
             )
         )
     return bytes(out)
@@ -190,11 +190,12 @@ def build_templates(items: Sequence[Mapping[str, Any]], model: Mapping[str, Any]
     templates: dict[str, str] = {}
     for item in items:
         raw = fetch_icon(ICON_URL.format(icon=item["icon"]), f"icons/{item['icon']}.webp", use_cache)
-        icon = Image.open(io.BytesIO(raw)).convert("RGBA")
         rarity = item["rarity"]
         if rarity not in model["transform"]:
             raise PipelineError(f"缺少 {rarity} 稀有度的礼物格参数")
-        template = sample_template(icon, model["transform"][rarity], model["background"][rarity])
+        with Image.open(io.BytesIO(raw)) as source:
+            icon = source.convert("RGBA")
+            template = sample_template(icon, model["transform"][rarity], model["background"][rarity])
         templates[str(item["id"])] = base64.b64encode(template).decode("ascii")
     return templates
 
@@ -215,60 +216,42 @@ def validate(students: Sequence[Any], items: Sequence[Any], templates: Mapping[s
         raise PipelineError(f"识别模板长度不一致：{sorted(lengths)}")
 
 
+def sync(use_cache: bool, generated: str) -> dict[str, int]:
+    """拉取、转换、校验并写入好感规划数据，返回计数。"""
+    model = json.loads(MODEL.read_text(encoding="utf-8"))
+    raw_students = fetch_json(STUDENTS_URL, "cn_students.min.json", use_cache)
+    raw_items = fetch_json(ITEMS_URL, "cn_items.min.json", use_cache)
+    config = fetch_json(CONFIG_URL, "config.min.json", use_cache)
+
+    students = build_students(raw_students, config.get("CommonFavorItemTags") or [])
+    items = build_items(raw_items)
+    templates = build_templates(items, model, use_cache)
+    validate(students, items, templates)
+
+    write_json(
+        DATA / "gift-students.json",
+        {"generated": generated, "source": STUDENTS_URL, "students": students},
+    )
+    write_json(
+        DATA / "gift-items.json",
+        {"generated": generated, "source": ITEMS_URL, "items": items},
+    )
+    write_json(
+        DATA / "bond-levels.json",
+        {"generated": generated, "source": BOND_SOURCE, "levels": BOND_LEVELS},
+    )
+    write_json(DATA / "gift-templates.json", templates)
+    return {"students": len(students), "items": len(items), "templates": len(templates)}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="同步好感规划数据")
     parser.add_argument("--no-cache", action="store_true", help="忽略本地下载缓存")
     arguments = parser.parse_args(argv)
-    use_cache = not arguments.no_cache
-
-    attempted = now_iso()
-    status_path = DATA / "gift-status.json"
-    previous = read_status(status_path)
-    try:
-        model = json.loads(MODEL.read_text(encoding="utf-8"))
-        raw_students = fetch_json(STUDENTS_URL, "cn_students.min.json", use_cache)
-        raw_items = fetch_json(ITEMS_URL, "cn_items.min.json", use_cache)
-        config = fetch_json(CONFIG_URL, "config.min.json", use_cache)
-
-        students = build_students(raw_students, config.get("CommonFavorItemTags") or [])
-        items = build_items(raw_items)
-        templates = build_templates(items, model, use_cache)
-        validate(students, items, templates)
-
-        write_json(
-            DATA / "gift-students.json",
-            {"generated": attempted, "source": STUDENTS_URL, "students": students},
-        )
-        write_json(
-            DATA / "gift-items.json",
-            {"generated": attempted, "source": ITEMS_URL, "items": items},
-        )
-        write_json(
-            DATA / "bond-levels.json",
-            {"generated": attempted, "source": BOND_SOURCE, "levels": BOND_LEVELS},
-        )
-        write_json(DATA / "gift-templates.json", templates)
-
-        counts = {"students": len(students), "items": len(items), "templates": len(templates)}
-        write_status(
-            status_path,
-            make_status(attempted=attempted, ok=True, error=None, last_success=attempted, counts=counts),
-        )
-        print(f"完成：{counts}")
-        return 0
-    except Exception as error:  # noqa: BLE001 - 失败要写进状态文件
-        write_status(
-            status_path,
-            make_status(
-                attempted=attempted,
-                ok=False,
-                error=str(error),
-                last_success=status_last_success(previous),
-                counts=status_counts(previous),
-            ),
-        )
-        print(f"失败：{error}", file=sys.stderr)
-        return 1
+    return run_pipeline_with_status(
+        DATA / "gift-status.json",
+        lambda attempted: sync(use_cache=not arguments.no_cache, generated=attempted),
+    )
 
 
 if __name__ == "__main__":

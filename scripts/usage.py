@@ -50,9 +50,13 @@ from pipeline_common import (
     fetch_cached_json,
     make_status,
     now_iso,
+    pick_jp_raid_block,
+    read_json,
     read_status,
+    run_pipeline_with_status,
     status_counts,
     status_last_success,
+    write_bytes_atomic,
     write_json,
     write_status,
 )
@@ -126,26 +130,26 @@ def fetch_json(url: str, name: str, use_cache: bool) -> Any:
     return fetch_cached_json(url, CACHE / name, use_cache=use_cache)
 
 
-def decode_database(raw: bytes) -> bytes:
+def _decompress_and_check(raw: bytes, magic_slice: slice, magic: bytes, error_message: str) -> bytes:
     data = raw
-    if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    elif data[8:12] != b"DUCK" and brotli is not None:
-        data = brotli.decompress(data)
-    if data[8:12] != b"DUCK":
-        raise PipelineError("赛季文件不是 DuckDB 数据库")
+    try:
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        elif data[magic_slice] != magic and brotli is not None:
+            data = brotli.decompress(data)
+    except Exception as error:
+        raise PipelineError(error_message) from error
+    if data[magic_slice] != magic:
+        raise PipelineError(error_message)
     return data
+
+
+def decode_database(raw: bytes) -> bytes:
+    return _decompress_and_check(raw, slice(8, 12), b"DUCK", "赛季文件不是 DuckDB 数据库")
 
 
 def decode_parquet(raw: bytes) -> bytes:
-    data = raw
-    if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    elif data[:4] != b"PAR1" and brotli is not None:
-        data = brotli.decompress(data)
-    if data[:4] != b"PAR1":
-        raise PipelineError("未过滤榜单不是 parquet 文件")
-    return data
+    return _decompress_and_check(raw, slice(0, 4), b"PAR1", "未过滤榜单不是 parquet 文件")
 
 
 # --------------------------------------------------------------------------- #
@@ -201,32 +205,19 @@ def load_recruit(use_cache: bool) -> dict[int, str]:
     return mapping
 
 
-def load_raid_lookup(use_cache: bool) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+def load_raid_lookup(use_cache: bool) -> tuple[dict[str, dict[str, Any]], dict[int, str]]:
     """返回 (日期 -> 赛季信息, 首领 ID -> 中文名)。"""
     payload = fetch_json(f"{SCHALEDB}cn/raids.min.json", "schaledb-cn-raids.json", use_cache)
-    names = {raid["Id"]: raid.get("Name") or "" for raid in payload.get("Raid") or [] if isinstance(raid, Mapping) and isinstance(raid.get("Id"), int)}
-    terrains = {
-        raid["Id"]: "/".join(TERRAIN_CN.get(item, item) for item in (raid.get("Terrain") or []))
-        for raid in payload.get("Raid") or []
-        if isinstance(raid, Mapping) and isinstance(raid.get("Id"), int)
-    }
+    names: dict[int, str] = {}
+    terrains: dict[int, str] = {}
+    for raid in payload.get("Raid") or []:
+        if not isinstance(raid, Mapping) or not isinstance(raid.get("Id"), int):
+            continue
+        raid_id = raid["Id"]
+        names[raid_id] = raid.get("Name") or ""
+        terrains[raid_id] = "/".join(TERRAIN_CN.get(item, item) for item in (raid.get("Terrain") or []))
 
-    blocks = payload.get("RaidSeasons") or []
-    block: Mapping[str, Any] = {}
-    earliest: int | None = None
-    for candidate in blocks:
-        if not isinstance(candidate, Mapping):
-            continue
-        starts = [
-            season.get("Start")
-            for season in candidate.get("Seasons") or []
-            if isinstance(season, Mapping) and isinstance(season.get("Start"), (int, float))
-        ]
-        if not starts:
-            continue
-        if earliest is None or min(starts) < earliest:
-            earliest = int(min(starts))
-            block = candidate
+    block = pick_jp_raid_block(payload.get("RaidSeasons") or [])
 
     def jst_stamp(timestamp: float) -> str:
         return datetime.fromtimestamp(timestamp + 9 * 3600, timezone.utc).strftime("%Y%m%d")
@@ -250,12 +241,8 @@ def load_raid_lookup(use_cache: bool) -> tuple[dict[str, dict[str, Any]], dict[s
 
 def release_dates() -> dict[int, str]:
     """学生实装日：取 data/calendar.json 里包含该学生的最早卡池开始日。"""
-    path = DATA / "calendar.json"
-    if not path.exists():
-        return {}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    payload = read_json(DATA / "calendar.json", {})
+    if not isinstance(payload, Mapping):
         return {}
     dates: dict[int, str] = {}
     for entry in payload.get("entries") or []:
@@ -471,6 +458,156 @@ def collect_refs(
     return refs
 
 
+def _resolve_season_meta(
+    entry: Mapping[str, Any],
+    lookup: Mapping[str, Mapping[str, Any]],
+    is_grand: bool,
+) -> tuple[str, str]:
+    date = str(entry["date"])
+    meta = lookup.get(f"{'GA' if is_grand else 'TA'}:{date}") or {}
+    title = meta.get("name") or str(entry.get("label") or "").split(": ")[-1]
+    terrain = meta.get("terrain") or TERRAIN_CN.get(str(entry.get("terrain") or ""), str(entry.get("terrain") or ""))
+    return title, terrain
+
+
+def _make_battle_meta(
+    entry: Mapping[str, Any],
+    *,
+    key: str,
+    battle_type: str,
+    title: str,
+    terrain: str,
+    armor: str,
+    difficulty: str,
+    plan: Sequence[tuple[str, str, str, list[Any], int]],
+) -> dict[str, Any]:
+    return {
+        "k": key,
+        "db": str(entry["db"]),
+        "type": battle_type,
+        "season": str(entry.get("season") or ""),
+        "date": int(str(entry["date"])),
+        "title": title,
+        "armor": armor,
+        "terrain": terrain,
+        "difficulty": difficulty,
+        "brackets": [item[0] for item in plan],
+    }
+
+
+def _process_grand_assault(
+    connection: duckdb.DuckDBPyConnection,
+    entry: Mapping[str, Any],
+    workdir: Path,
+    title: str,
+    terrain: str,
+    use_cache: bool,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, list[dict[str, Any]]]], dict[str, dict[int, dict[str, Any]]]]:
+    db_name = str(entry["db"])
+    parquet_name = str(entry.get("unfiltered_runs") or "")
+    if not parquet_name:
+        raise PipelineError(f"{db_name} 缺少未过滤榜单")
+    parquet_file = workdir / "runs.parquet"
+    parquet_file.write_bytes(
+        decode_parquet(fetch_cached(CDN + parquet_name, parquet_name.replace("/", "_"), use_cache))
+    )
+    # 一次性物化为内存临时表，避免多护甲、多分段重复扫描磁盘 Parquet。
+    connection.execute(f"create temp table unfiltered as select * from read_parquet('{sql_path(parquet_file)}')")
+
+    armors = [str(armor) for armor in entry.get("armors") or []]
+    difficulties = [str(item) for item in entry.get("difficulty") or []]
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "select table_name from duckdb_tables() where database_name = 'db'"
+        ).fetchall()
+    }
+    battles: list[dict[str, Any]] = []
+    records: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    refs: dict[str, dict[int, dict[str, Any]]] = {}
+
+    for index, armor in enumerate(armors):
+        if f"runs_{armor}" not in tables or f"students_{armor}" not in tables:
+            print(f"    警告：{db_name} 缺少 {armor} 护甲的队伍表，跳过", flush=True)
+            continue
+        key = f"{db_name}|{armor}"
+        # 每个护甲只排一次窗口名次，供 1-1000 / 1-100 与最高排名参考共用。
+        connection.execute(
+            f"create or replace temp table armor_ranks as "
+            f"select crunid, row_number() over (order by {armor}_point desc, rank asc) as rk "
+            f"from unfiltered where {armor}_point is not null"
+        )
+        plan = [
+            ("1-20000名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [20000], 20000),
+            ("1-1000名", "join armor_ranks ar on ar.crunid = r.crunid", "ar.rk <= ?", [1000], 1000),
+            ("1-100名", "join armor_ranks ar on ar.crunid = r.crunid", "ar.rk <= ?", [100], 100),
+        ]
+        students_table = f"db.students_{armor}"
+        runs_table = f"db.runs_{armor}"
+        battles.append(
+            _make_battle_meta(
+                entry,
+                key=key,
+                battle_type="GA",
+                title=title,
+                terrain=terrain,
+                armor=armor,
+                difficulty=difficulties[index] if index < len(difficulties) else "",
+                plan=plan,
+            )
+        )
+        records[key] = collect(connection, students_table, runs_table, plan)
+        refs[key] = collect_refs(connection, students_table, runs_table, "select crunid, rk from armor_ranks")
+    return battles, records, refs
+
+
+def _process_total_assault(
+    connection: duckdb.DuckDBPyConnection,
+    entry: Mapping[str, Any],
+    title: str,
+    terrain: str,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, list[dict[str, Any]]]], dict[str, dict[int, dict[str, Any]]]]:
+    key = f"{entry['db']}|"
+    plan = [
+        ("1-20000名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [20000], 20000),
+        ("1-1000名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [1000], 1000),
+        ("1-100名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [100], 100),
+    ]
+    lunatic = connection.execute(
+        "select start_rank, end_rank from db.difficulty_stats where difficulty_level = 'Lunatic'"
+    ).fetchone()
+    if lunatic and isinstance(lunatic[0], int) and isinstance(lunatic[1], int):
+        plan.append(
+            (
+                "Lunatic难度",
+                "join db.complete_runs c on c.crunid = r.crunid",
+                "c.rank between ? and ?",
+                [lunatic[0], lunatic[1]],
+                lunatic[1] - lunatic[0] + 1,
+            )
+        )
+    battle = _make_battle_meta(
+        entry,
+        key=key,
+        battle_type="TA",
+        title=title,
+        terrain=terrain,
+        armor="",
+        difficulty=str(entry.get("max_difficulty") or ""),
+        plan=plan,
+    )
+    records = {key: collect(connection, "db.students", "db.runs", plan)}
+    refs = {
+        key: collect_refs(
+            connection,
+            "db.students",
+            "db.runs",
+            "select crunid, rank as rk from db.complete_runs",
+        )
+    }
+    return [battle], records, refs
+
+
 def process_season(
     entry: Mapping[str, Any],
     workdir: Path,
@@ -486,113 +623,10 @@ def process_season(
     try:
         connection.execute(f"attach '{sql_path(db_file)}' as db (read_only)")
         is_grand = entry.get("type") == "Grand Assault"
-        date = str(entry["date"])
-        meta = lookup.get(f"{'GA' if is_grand else 'TA'}:{date}") or {}
-        title = meta.get("name") or str(entry.get("label") or "").split(": ")[-1]
-        terrain = meta.get("terrain") or TERRAIN_CN.get(str(entry.get("terrain") or ""), str(entry.get("terrain") or ""))
-
-        battles: list[dict[str, Any]] = []
-        records: dict[str, dict[str, list[dict[str, Any]]]] = {}
-        refs: dict[str, dict[int, dict[str, Any]]] = {}
-
+        title, terrain = _resolve_season_meta(entry, lookup, is_grand)
         if is_grand:
-            parquet_name = str(entry.get("unfiltered_runs") or "")
-            if not parquet_name:
-                raise PipelineError(f"{db_name} 缺少未过滤榜单")
-            parquet_file = workdir / "runs.parquet"
-            parquet_file.write_bytes(
-                decode_parquet(fetch_cached(CDN + parquet_name, parquet_name.replace("/", "_"), use_cache))
-            )
-            connection.execute(f"create view unfiltered as select * from read_parquet('{sql_path(parquet_file)}')")
-            armors = [str(armor) for armor in entry.get("armors") or []]
-            difficulties = [str(item) for item in entry.get("difficulty") or []]
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    "select table_name from duckdb_tables() where database_name = 'db'"
-                ).fetchall()
-            }
-            for index, armor in enumerate(armors):
-                if f"runs_{armor}" not in tables or f"students_{armor}" not in tables:
-                    print(f"    警告：{db_name} 缺少 {armor} 护甲的队伍表，跳过", flush=True)
-                    continue
-                key = f"{db_name}|{armor}"
-                ranked = (
-                    f"(select crunid, arank from (select crunid, row_number() over "
-                    f"(order by {armor}_point desc, rank asc) as arank from unfiltered "
-                    f"where {armor}_point is not null) ranked where arank <= 1000)"
-                )
-                plan = [
-                    ("1-20000名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [20000], 20000),
-                    ("1-1000名", f"join {ranked} ar on ar.crunid = r.crunid", "ar.arank <= ?", [1000], 1000),
-                    ("1-100名", f"join {ranked} ar on ar.crunid = r.crunid", "ar.arank <= ?", [100], 100),
-                ]
-                students_table = f"db.students_{armor}"
-                runs_table = f"db.runs_{armor}"
-                battles.append(
-                    {
-                        "k": key,
-                        "db": db_name,
-                        "type": "GA",
-                        "season": str(entry.get("season") or ""),
-                        "date": int(date),
-                        "title": title,
-                        "armor": armor,
-                        "terrain": terrain,
-                        "difficulty": difficulties[index] if index < len(difficulties) else "",
-                        "brackets": [item[0] for item in plan],
-                    }
-                )
-                records[key] = collect(connection, students_table, runs_table, plan)
-                refs[key] = collect_refs(
-                    connection,
-                    students_table,
-                    runs_table,
-                    f"select crunid, row_number() over (order by {armor}_point desc, rank asc) as rk "
-                    f"from unfiltered where {armor}_point is not null",
-                )
-        else:
-            key = f"{db_name}|"
-            plan = [
-                ("1-20000名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [20000], 20000),
-                ("1-1000名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [1000], 1000),
-                ("1-100名", "join db.complete_runs c on c.crunid = r.crunid", "c.rank <= ?", [100], 100),
-            ]
-            lunatic = connection.execute(
-                "select start_rank, end_rank from db.difficulty_stats where difficulty_level = 'Lunatic'"
-            ).fetchone()
-            if lunatic and isinstance(lunatic[0], int) and isinstance(lunatic[1], int):
-                plan.append(
-                    (
-                        "Lunatic难度",
-                        "join db.complete_runs c on c.crunid = r.crunid",
-                        "c.rank between ? and ?",
-                        [lunatic[0], lunatic[1]],
-                        lunatic[1] - lunatic[0] + 1,
-                    )
-                )
-            battles.append(
-                {
-                    "k": key,
-                    "db": db_name,
-                    "type": "TA",
-                    "season": str(entry.get("season") or ""),
-                    "date": int(date),
-                    "title": title,
-                    "armor": "",
-                    "terrain": terrain,
-                    "difficulty": str(entry.get("max_difficulty") or ""),
-                    "brackets": [item[0] for item in plan],
-                }
-            )
-            records[key] = collect(connection, "db.students", "db.runs", plan)
-            refs[key] = collect_refs(
-                connection,
-                "db.students",
-                "db.runs",
-                "select crunid, rank as rk from db.complete_runs",
-            )
-        return battles, records, refs
+            return _process_grand_assault(connection, entry, workdir, title, terrain, use_cache)
+        return _process_total_assault(connection, entry, title, terrain)
     finally:
         connection.close()
 
@@ -631,22 +665,21 @@ def build_avatars(roster: Sequence[Mapping[str, Any]], use_cache: bool) -> dict[
 
     columns = AVATAR_COLUMNS
     rows = (len(roster) + columns - 1) // columns
-    sheet = Image.new("RGBA", (columns * AVATAR_SIZE, rows * AVATAR_SIZE), (0, 0, 0, 0))
     index: dict[str, int] = {}
-    for position, student in enumerate(roster):
-        try:
-            raw = fetch_cached(ICON_URL.format(id=student["id"]), f"icon-{student['id']}.webp", use_cache)
-            icon = Image.open(io.BytesIO(raw)).convert("RGBA").resize(
-                (AVATAR_SIZE, AVATAR_SIZE), Image.LANCZOS
-            )
-        except (PipelineError, OSError):
-            continue
-        sheet.paste(icon, ((position % columns) * AVATAR_SIZE, (position // columns) * AVATAR_SIZE))
-        index[str(student["id"])] = position
+    with Image.new("RGBA", (columns * AVATAR_SIZE, rows * AVATAR_SIZE), (0, 0, 0, 0)) as sheet:
+        for position, student in enumerate(roster):
+            try:
+                raw = fetch_cached(ICON_URL.format(id=student["id"]), f"icon-{student['id']}.webp", use_cache)
+                with Image.open(io.BytesIO(raw)) as source:
+                    icon = source.convert("RGBA").resize((AVATAR_SIZE, AVATAR_SIZE), Image.LANCZOS)
+            except (PipelineError, OSError):
+                continue
+            sheet.paste(icon, ((position % columns) * AVATAR_SIZE, (position // columns) * AVATAR_SIZE))
+            index[str(student["id"])] = position
 
-    target = DATA / "usage-avatars.webp"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(target, "WEBP", quality=82, method=6)
+        buffer = io.BytesIO()
+        sheet.save(buffer, "WEBP", quality=82, method=6)
+    write_bytes_atomic(DATA / "usage-avatars.webp", buffer.getvalue())
     return {"src": "../data/usage-avatars.webp", "cols": columns, "size": AVATAR_SIZE, "idx": index}
 
 
@@ -826,15 +859,24 @@ def write_index(
     return snapshot
 
 
+def _sync_json_directory(directory: Path, files: Mapping[str, Any]) -> None:
+    """先原子写入所有新分片，最后清理已过期分片，避免中途失败破坏旧目录。"""
+    directory.mkdir(parents=True, exist_ok=True)
+    written: set[str] = set()
+    for name, payload in files.items():
+        write_json(directory / name, payload)
+        written.add(name)
+    for stale in directory.glob("*.json"):
+        if stale.name not in written:
+            stale.unlink(missing_ok=True)
+
+
 def write_student_shards(
     entries: Mapping[str, Sequence[Mapping[str, Any]]],
     refs: Mapping[str, Mapping[str, Mapping[str, Any]]],
 ) -> None:
     """按学生分片，避免首屏加载几 MB 的单文件。"""
-    usage_dir = DATA / "usage"
-    if usage_dir.exists():
-        shutil.rmtree(usage_dir)
-    usage_dir.mkdir(parents=True, exist_ok=True)
+    files: dict[str, Any] = {}
     for sid, rows in entries.items():
         student_refs = refs.get(sid, {})
         payload = []
@@ -844,16 +886,15 @@ def write_student_shards(
             if ref:
                 item["e"] = ref
             payload.append(item)
-        write_json(usage_dir / f"{sid}.json", {"id": int(sid), "entries": payload})
+        files[f"{sid}.json"] = {"id": int(sid), "entries": payload}
+    _sync_json_directory(DATA / "usage", files)
 
 
 def write_full_by_year(years: Mapping[str, Mapping[str, Any]]) -> None:
-    full_dir = DATA / "usage-full"
-    if full_dir.exists():
-        shutil.rmtree(full_dir)
-    full_dir.mkdir(parents=True, exist_ok=True)
-    for year, students in years.items():
-        write_json(full_dir / f"{year}.json", {"year": int(year), "students": students})
+    _sync_json_directory(
+        DATA / "usage-full",
+        {f"{year}.json": {"year": int(year), "students": students} for year, students in years.items()},
+    )
 
 
 def write_catalog(
@@ -944,34 +985,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--skip-avatars", action="store_true", help="不重新生成头像雪碧图")
     arguments = parser.parse_args(argv)
 
-    attempted = now_iso()
-    status_path = DATA / "usage-status.json"
-    previous = read_status(status_path)
-    try:
-        counts = sync(
+    return run_pipeline_with_status(
+        DATA / "usage-status.json",
+        lambda _attempted: sync(
             use_cache=not arguments.no_cache,
             limit=arguments.limit,
             skip_avatars=arguments.skip_avatars,
-        )
-        write_status(
-            status_path,
-            make_status(attempted=attempted, ok=True, error=None, last_success=attempted, counts=counts),
-        )
-        print(f"完成：{counts}")
-        return 0
-    except Exception as error:  # noqa: BLE001 - 失败要写进状态文件
-        write_status(
-            status_path,
-            make_status(
-                attempted=attempted,
-                ok=False,
-                error=str(error),
-                last_success=status_last_success(previous),
-                counts=status_counts(previous),
-            ),
-        )
-        print(f"失败：{error}", file=sys.stderr)
-        return 1
+        ),
+    )
 
 
 if __name__ == "__main__":

@@ -1,13 +1,11 @@
 """日服日历流水线的纯函数与端到端契约。"""
 
 import json
-import sys
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import calendar_jp as cal
 
@@ -121,7 +119,7 @@ def test_banner_uses_localized_student_names():
     entry = cal.build_entry(
         row("pickup", "Haruna", "2024-01-01T03:00:00Z", "2024-01-08T03:00:00Z", "students=Haruna(100)"),
         lookups(),
-        cal.Counter(),
+        Counter(),
     )
     assert entry["kind"] == "banner"
     assert entry["students"] == [{"id": 100, "name": "小春"}]
@@ -131,7 +129,7 @@ def test_banner_uses_localized_student_names():
 
 
 def test_banner_without_localized_name_falls_back_to_feed_name():
-    stats = cal.Counter()
+    stats = Counter()
     entry = cal.build_entry(
         row("pickup", "Aris", "2024-01-01T03:00:00Z", "2024-01-08T03:00:00Z", "students=Aris(999)"),
         lookups(),
@@ -145,7 +143,7 @@ def test_event_matches_localization_and_source():
     entry = cal.build_entry(
         row("event", "Whatever", "2024-01-01T03:00:00Z", "2024-01-15T03:00:00Z", "eventId=1"),
         lookups(),
-        cal.Counter(),
+        Counter(),
     )
     assert entry["title"] == "活动一"
     assert entry["source"] == cal.EVENT_PAGE.format(id=1)
@@ -155,7 +153,7 @@ def test_rerun_event_falls_back_to_base_event_id():
     entry = cal.build_entry(
         row("event", "Whatever", "2024-01-01T03:00:00Z", "2024-01-15T03:00:00Z", "eventId=10001;rerun=1"),
         lookups(),
-        cal.Counter(),
+        Counter(),
     )
     assert entry["title"] == "活动一"
 
@@ -164,7 +162,7 @@ def test_grand_assault_keeps_every_armor():
     entry = cal.build_entry(
         row("eraid", "Binah", "2024-01-01T03:00:00Z", "2024-01-08T03:00:00Z", "bosses=LightArmor:Insane,HeavyArmor:Torment"),
         lookups(),
-        cal.Counter(),
+        Counter(),
     )
     assert entry["kind"] == "grand"
     assert entry["armors"] == [
@@ -177,7 +175,7 @@ def test_unknown_track_is_ignored():
     assert cal.build_entry(
         row("patch", "维护", "2024-01-01T03:00:00Z", "2024-01-01T06:00:00Z"),
         lookups(),
-        cal.Counter(),
+        Counter(),
     ) is None
 
 
@@ -186,7 +184,7 @@ def test_end_before_start_fails():
         cal.build_entry(
             row("pickup", "A", "2024-01-08T03:00:00Z", "2024-01-01T03:00:00Z", "students=A(100)"),
             lookups(),
-            cal.Counter(),
+            Counter(),
         )
 
 

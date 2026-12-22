@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from urllib import error as urlerror
 from urllib import request
 
@@ -78,29 +79,29 @@ def fetch_text(url: str, **kwargs: Any) -> str:
     return fetch(url, **kwargs).decode("utf-8")
 
 
-def fetch_json(url: str, **kwargs: Any) -> Any:
+def _loads_json(raw: bytes, url: str) -> Any:
     try:
-        return json.loads(fetch(url, **kwargs).decode("utf-8"))
-    except json.JSONDecodeError as error:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise PipelineError(f"JSON 解析失败：{url}（{error}）") from error
 
 
+def fetch_json(url: str, **kwargs: Any) -> Any:
+    return _loads_json(fetch(url, **kwargs), url)
+
+
 def fetch_cached(url: str, target: Path, *, use_cache: bool, **kwargs: Any) -> bytes:
-    """命中缓存直接读本地，否则下载并按需写回缓存。"""
+    """命中缓存直接读本地，否则下载并按需原子写回缓存。"""
     if use_cache and target.exists():
         return target.read_bytes()
     payload = fetch(url, **kwargs)
     if use_cache:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(payload)
+        write_bytes_atomic(target, payload)
     return payload
 
 
 def fetch_cached_json(url: str, target: Path, *, use_cache: bool, **kwargs: Any) -> Any:
-    try:
-        return json.loads(fetch_cached(url, target, use_cache=use_cache, **kwargs).decode("utf-8"))
-    except json.JSONDecodeError as error:
-        raise PipelineError(f"JSON 解析失败：{url}（{error}）") from error
+    return _loads_json(fetch_cached(url, target, use_cache=use_cache, **kwargs), url)
 
 
 # --------------------------------------------------------------------------- #
@@ -113,18 +114,23 @@ def dump_json(payload: Any) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def write_json(path: Path, payload: Any) -> None:
-    """原子写入 JSON：同目录临时文件写完后 `os.replace` 替换目标。"""
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """原子写入二进制文件：同目录临时文件写完后 `os.replace` 替换目标。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile("wb", delete=False, dir=path.parent)
     try:
-        handle.write(dump_json(payload))
+        handle.write(data)
         handle.close()
         os.replace(handle.name, path)
     except BaseException:
         handle.close()
         Path(handle.name).unlink(missing_ok=True)
         raise
+
+
+def write_json(path: Path, payload: Any) -> None:
+    """原子写入 JSON：同目录临时文件写完后 `os.replace` 替换目标。"""
+    write_bytes_atomic(path, dump_json(payload))
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -175,3 +181,54 @@ def status_last_success(status: Mapping[str, Any]) -> str | None:
 def status_counts(status: Mapping[str, Any]) -> dict[str, int]:
     counts = status.get("counts")
     return dict(counts) if isinstance(counts, Mapping) else {}
+
+
+def pick_jp_raid_block(blocks: Sequence[Any]) -> Mapping[str, Any]:
+    """从 SchaleDB 的 RaidSeasons 中选取日服块（最早开服、首期开始时间最小）。"""
+    best: tuple[int, Mapping[str, Any]] | None = None
+    for block in blocks:
+        if not isinstance(block, Mapping):
+            continue
+        starts = [
+            season.get("Start")
+            for season in block.get("Seasons") or []
+            if isinstance(season, Mapping) and isinstance(season.get("Start"), (int, float))
+        ]
+        if not starts:
+            continue
+        candidate = (int(min(starts)), block)
+        if best is None or candidate[0] < best[0]:
+            best = candidate
+    return best[1] if best else {}
+
+
+def run_pipeline_with_status(
+    status_path: Path,
+    action: Callable[[str], Mapping[str, int]],
+    *,
+    error_formatter: Callable[[Exception], str] = str,
+) -> int:
+    """执行流水线主体并统一落盘 status（失败时保留上次成功时间与计数）。"""
+    attempted = now_iso()
+    previous = read_status(status_path)
+    try:
+        counts = dict(action(attempted))
+        write_status(
+            status_path,
+            make_status(attempted=attempted, ok=True, error=None, last_success=attempted, counts=counts),
+        )
+        print(f"完成：{counts}")
+        return 0
+    except Exception as error:  # noqa: BLE001 - 失败要写进状态文件
+        write_status(
+            status_path,
+            make_status(
+                attempted=attempted,
+                ok=False,
+                error=error_formatter(error),
+                last_success=status_last_success(previous),
+                counts=status_counts(previous),
+            ),
+        )
+        print(f"失败：{error}", file=sys.stderr)
+        return 1

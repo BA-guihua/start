@@ -75,6 +75,21 @@ def style_of(cell) -> dict:
     }
 
 
+def _split_cell_ref(ref: str) -> tuple[str, int]:
+    col = "".join(ch for ch in ref if ch.isalpha())
+    row = int("".join(ch for ch in ref if ch.isdigit()))
+    return col, row
+
+
+def _record_style(cell, styles: list[dict], index: dict[str, int]) -> int:
+    style = style_of(cell)
+    key = json.dumps(style, sort_keys=True, ensure_ascii=False)
+    if key not in index:
+        index[key] = len(styles)
+        styles.append(style)
+    return index[key]
+
+
 def main_block(ws, block: int) -> dict:
     """抽取一个 25 行区块的样式表：cells / styles / merges / heights。"""
     base = block * BLOCK_ROWS + 1
@@ -88,21 +103,15 @@ def main_block(ws, block: int) -> dict:
             heights[str(row - base + 1)] = float(height)
         for column in range(1, LAST_COLUMN + 1):
             cell = ws.cell(row=row, column=column)
-            key = json.dumps(style_of(cell), sort_keys=True, ensure_ascii=False)
-            if key not in index:
-                index[key] = len(styles)
-                styles.append(style_of(cell))
-            cells[f"{get_column_letter(column)}{row - base + 1}"] = index[key]
+            cells[f"{get_column_letter(column)}{row - base + 1}"] = _record_style(cell, styles, index)
     shift_rows = []
     for ref in sorted(str(item) for item in ws.merged_cells.ranges):
-        if not (base <= int("".join(ch for ch in ref.split(":")[0] if ch.isdigit())) <= base + BLOCK_ROWS - 1):
-            continue
         head, tail = ref.split(":")
-        head_row = int("".join(ch for ch in head if ch.isdigit())) - base + 1
-        tail_row = int("".join(ch for ch in tail if ch.isdigit())) - base + 1
-        head_col = "".join(ch for ch in head if ch.isalpha())
-        tail_col = "".join(ch for ch in tail if ch.isalpha())
-        shift_rows.append(f"{head_col}{head_row}:{tail_col}{tail_row}")
+        head_col, head_row = _split_cell_ref(head)
+        if not (base <= head_row <= base + BLOCK_ROWS - 1):
+            continue
+        tail_col, tail_row = _split_cell_ref(tail)
+        shift_rows.append(f"{head_col}{head_row - base + 1}:{tail_col}{tail_row - base + 1}")
     return {"styles": styles, "cells": cells, "merges": shift_rows, "heights": heights}
 
 
@@ -123,16 +132,16 @@ def rank_block(ws) -> dict:
             heights[str(row)] = float(height)
         for column in range(1, RANK_LAST_COLUMN + 1):
             cell = ws.cell(row=row, column=column)
-            key = json.dumps(style_of(cell), sort_keys=True, ensure_ascii=False)
-            if key not in index:
-                index[key] = len(styles)
-                styles.append(style_of(cell))
             ref = f"{get_column_letter(column)}{row}"
-            cells[ref] = index[key]
+            cells[ref] = _record_style(cell, styles, index)
             # 第 3 行是数据样板，样式要留、文本不能进模板（那是真实学生数据）。
             if row <= 2 and cell.value not in (None, ""):
                 texts[ref] = str(cell.value)
-    merges = [str(item) for item in sorted(str(item) for item in ws.merged_cells.ranges) if int("".join(ch for ch in str(item).split(":")[0] if ch.isdigit())) <= 3]
+    merges = [
+        ref
+        for ref in sorted(str(item) for item in ws.merged_cells.ranges)
+        if _split_cell_ref(ref.split(":")[0])[1] <= 3
+    ]
     return {
         "styles": styles,
         "cells": cells,
@@ -145,15 +154,18 @@ def rank_block(ws) -> dict:
 
 def extract(source: Path) -> dict:
     workbook = load_workbook(source, data_only=False)
-    main = workbook["正表"]
-    rank = workbook["排名"]
-    return {
-        "blockRows": BLOCK_ROWS,
-        "lastColumn": LAST_COLUMN,
-        "data": main_block(main, DATA_BLOCK),
-        "nodata": main_block(main, NODATA_BLOCK),
-        "rank": rank_block(rank),
-    }
+    try:
+        main = workbook["正表"]
+        rank = workbook["排名"]
+        return {
+            "blockRows": BLOCK_ROWS,
+            "lastColumn": LAST_COLUMN,
+            "data": main_block(main, DATA_BLOCK),
+            "nodata": main_block(main, NODATA_BLOCK),
+            "rank": rank_block(rank),
+        }
+    finally:
+        workbook.close()
 
 
 def main(argv: list[str]) -> int:

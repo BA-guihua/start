@@ -29,21 +29,29 @@ def templates(tmp_path_factory):
     return target
 
 
+@pytest.fixture(scope="module")
+def workbook(templates):
+    wb = openpyxl.load_workbook(templates / "a.xlsx")
+    try:
+        yield wb
+    finally:
+        wb.close()
+
+
 def test_repeated_runs_are_byte_identical(templates):
     assert (templates / "a.xlsx").read_bytes() == (templates / "b.xlsx").read_bytes()
 
 
-def test_two_block_structure(templates):
-    wb = openpyxl.load_workbook(templates / "a.xlsx")
-    assert wb.sheetnames == ["正表", "排名"]
-    main = wb["正表"]
+def test_two_block_structure(workbook):
+    assert workbook.sheetnames == ["正表", "排名"]
+    main = workbook["正表"]
     assert main.dimensions == "A1:Z50", "一个有数据块 + 一个无数据块"
     assert main.max_column == 26, "Z 是装饰列"
     assert len(main.merged_cells.ranges) == 59 + 10
 
 
-def test_template_carries_labels_but_no_student(templates):
-    main = openpyxl.load_workbook(templates / "a.xlsx")["正表"]
+def test_template_carries_labels_but_no_student(workbook):
+    main = workbook["正表"]
     assert main["A1"].value == "✔"
     assert main["A2"].value == "常驻"
     assert main["E2"].value == "学生名", "学生名必须是占位，不能是真实学生"
@@ -64,16 +72,16 @@ def test_template_carries_labels_but_no_student(templates):
     assert main["E11"].value is None
 
 
-def test_nodata_block_placeholder(templates):
-    main = openpyxl.load_workbook(templates / "a.xlsx")["正表"]
+def test_nodata_block_placeholder(workbook):
+    main = workbook["正表"]
     assert main["F28"].value == "数据正在收集中……"
     assert main["F46"].value.startswith("该学生实装时间太短")
     assert main["A26"].value == "✔"
     assert main["E27"].value == "学生名"
 
 
-def test_rank_sheet_has_header_without_sample_data(templates):
-    rank = openpyxl.load_workbook(templates / "a.xlsx")["排名"]
+def test_rank_sheet_has_header_without_sample_data(workbook):
+    rank = workbook["排名"]
     assert rank.dimensions == "A1:S3"
     assert rank["A1"].value == "学生"
     assert rank["D1"].value == "Ⅰ 一档"

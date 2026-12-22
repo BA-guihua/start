@@ -80,7 +80,12 @@ def workbooks(workbook_paths):
     with warnings.catch_warnings():
         # openpyxl 不认识 x14 数据条扩展，读入时会丢弃并打警告；断言不依赖它。
         warnings.simplefilter("ignore", UserWarning)
-        return {name: openpyxl.load_workbook(path) for name, path in workbook_paths.items()}
+        loaded = {name: openpyxl.load_workbook(path) for name, path in workbook_paths.items()}
+    try:
+        yield loaded
+    finally:
+        for wb in loaded.values():
+            wb.close()
 
 
 def sheet_xml(path: Path, code_name: str) -> str:
@@ -319,12 +324,11 @@ def test_ranking_sheet(workbooks):
 def test_rank_sheet_highlight(workbooks):
     rank = workbooks["default"]["排名"]
     # 名次 1 → 金色；2/3 → 蓝色；其余 → 深灰；「—」→ 浅灰。
-    for column, rank_value in ((4, 1),):
-        target = rank.cell(row=7, column=column)
-        font, fill = RANK_HIGHLIGHT[rank_value]
-        assert target.value == rank_value
-        assert target.font.color.rgb == font
-        assert target.fill.fgColor.rgb == fill
+    target = rank.cell(row=7, column=4)
+    font, fill = RANK_HIGHLIGHT[1]
+    assert target.value == 1
+    assert target.font.color.rgb == font
+    assert target.fill.fgColor.rgb == fill
     assert rank["D3"].font.color.rgb == RANK_HIGHLIGHT[2][0]
     assert rank["D3"].fill.fgColor.rgb == RANK_HIGHLIGHT[2][1]
     assert rank["D5"].font.color.rgb == RANK_PLAIN

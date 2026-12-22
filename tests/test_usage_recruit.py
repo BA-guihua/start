@@ -1,11 +1,8 @@
 """招募类型解析测试：TSV 表头、注释行、异常值与缺失列。"""
 
-import sys
-from pathlib import Path
+import json
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import usage
 
@@ -76,7 +73,7 @@ def test_catalog_carries_recruit(monkeypatch, tmp_path):
         recruit={10000: "常驻"},
         battles=[],
     )
-    payload = usage.json.loads((tmp_path / "usage-catalog.json").read_text(encoding="utf-8"))
+    payload = json.loads((tmp_path / "usage-catalog.json").read_text(encoding="utf-8"))
     students = {student["id"]: student for student in payload["students"]}
     assert students[10000]["recruit"] == "常驻"
     # 数据源没有收录的学生留空，不影响快照结构。

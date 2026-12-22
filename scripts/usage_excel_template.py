@@ -126,47 +126,46 @@ def shift_cell(ref: str, offset: int) -> str:
     return f"{get_column_letter(column)}{row + offset}"
 
 
+def _put_block_cell(ws, block_row: int, offset: int, column: int, value) -> None:
+    ws.cell(row=block_row + offset - 1, column=column).value = value
+
+
+def _write_identity_placeholders(ws, block_row: int) -> None:
+    for offset, column, value in (
+        (1, 1, CHECK_MARK),
+        (1, 5, DECORATION),
+        (2, 1, CHIP_PLACEHOLDER),
+        (2, 5, NAME_PLACEHOLDER),
+        (9, 1, DATE_PLACEHOLDER),
+        (10, 1, ROLE_PLACEHOLDER),
+    ):
+        _put_block_cell(ws, block_row, offset, column, value)
+
+
 def write_block_text(ws, block_row: int) -> None:
     """在一条数据区块里写入固定标签；identity 区留给浏览器端覆盖。"""
-    def put(offset: int, column: int, value) -> None:
-        ws.cell(row=block_row + offset - 1, column=column).value = value
-
-    put(1, 1, CHECK_MARK)
-    put(1, 5, DECORATION)
-    put(2, 1, CHIP_PLACEHOLDER)
-    put(2, 5, NAME_PLACEHOLDER)
-    put(9, 1, DATE_PLACEHOLDER)
-    put(10, 1, ROLE_PLACEHOLDER)
-
+    _write_identity_placeholders(ws, block_row)
     for index in range(4):
         left = PANEL_START + index * PANEL_WIDTH
-        put(3, left, PANEL_TITLES[index])
-        put(4, left, COUNT_LABELS[index])
-        put(7, left, AVERAGE_LABEL)
-        put(9, left, PEAK_LABELS[index])
-        put(11, left, OWN_LABELS[index])
-        put(13, left, BEST_LABEL)
+        _put_block_cell(ws, block_row, 3, left, PANEL_TITLES[index])
+        _put_block_cell(ws, block_row, 4, left, COUNT_LABELS[index])
+        _put_block_cell(ws, block_row, 7, left, AVERAGE_LABEL)
+        _put_block_cell(ws, block_row, 9, left, PEAK_LABELS[index])
+        _put_block_cell(ws, block_row, 11, left, OWN_LABELS[index])
+        _put_block_cell(ws, block_row, 13, left, BEST_LABEL)
         for band in range(3):
             top = 14 + band * 3
-            put(top, left + 1, RATE_LABELS[index])
-            put(top, left + 3, SELF_RATE_LABEL)
+            _put_block_cell(ws, block_row, top, left + 1, RATE_LABELS[index])
+            _put_block_cell(ws, block_row, top, left + 3, SELF_RATE_LABEL)
             for offset, label in enumerate(BUILD_LABELS):
-                put(top + 1, left + offset, label)
+                _put_block_cell(ws, block_row, top + 1, left + offset, label)
 
 
 def write_nodata_text(ws, block_row: int) -> None:
     """无数据区块：身份区保留，面板区换成占位说明。"""
-    def put(offset: int, column: int, value) -> None:
-        ws.cell(row=block_row + offset - 1, column=column).value = value
-
-    put(1, 1, CHECK_MARK)
-    put(1, 5, DECORATION)
-    put(2, 1, CHIP_PLACEHOLDER)
-    put(2, 5, NAME_PLACEHOLDER)
-    put(9, 1, DATE_PLACEHOLDER)
-    put(10, 1, ROLE_PLACEHOLDER)
-    put(3, PANEL_START, NODATA_TITLE)
-    put(21, PANEL_START, NODATA_NOTE)
+    _write_identity_placeholders(ws, block_row)
+    _put_block_cell(ws, block_row, 3, PANEL_START, NODATA_TITLE)
+    _put_block_cell(ws, block_row, 21, PANEL_START, NODATA_NOTE)
 
 
 def build_main_sheet(ws, layout: dict[str, Any]) -> list[str]:
@@ -256,10 +255,23 @@ def merge_fragment(merges: list[str], phonetic: bool = False) -> str:
     return f'<mergeCells count="{len(merges)}">{body}</mergeCells>' + (PHONETIC_PR if phonetic else "")
 
 
-def normalize_package(source: Path, target: Path, fragments: dict[str, str]) -> None:
-    """注入合并区域与拼音设置，并固定 zip 条目时间戳与顺序。"""
+def _sheet_part_from_items(items: list[tuple[str, bytes]], code_name: str) -> str:
+    marker = f'codeName="{code_name}"'
+    for name, data in items:
+        if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
+            if marker in data.decode("utf-8"):
+                return name
+    raise RuntimeError(f"找不到 codeName={code_name} 的工作表部件")
+
+
+def normalize_package(source: Path, target: Path, fragments_by_code_name: dict[str, str]) -> None:
+    """注入合并区域与拼音设置，并固定 zip 条目时间戳与顺序（单次读包）。"""
     with zipfile.ZipFile(source) as archive:
         items = [(name, archive.read(name)) for name in archive.namelist()]
+    fragments = {
+        _sheet_part_from_items(items, code_name): fragment
+        for code_name, fragment in fragments_by_code_name.items()
+    }
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in items:
@@ -275,15 +287,6 @@ def normalize_package(source: Path, target: Path, fragments: dict[str, str]) -> 
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o600 << 16
             archive.writestr(info, data)
-
-
-def sheet_part_for(package: Path, code_name: str) -> str:
-    with zipfile.ZipFile(package) as archive:
-        for name in archive.namelist():
-            if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
-                if f'codeName="{code_name}"' in archive.read(name).decode("utf-8"):
-                    return name
-    raise RuntimeError(f"找不到 codeName={code_name} 的工作表部件")
 
 
 def build(output: Path = DEFAULT_OUTPUT) -> Path:
@@ -304,11 +307,14 @@ def build(output: Path = DEFAULT_OUTPUT) -> Path:
     temporary = output.with_name(output.stem + ".tmp.xlsx")
     try:
         workbook.save(temporary)
-        fragments = {
-            sheet_part_for(temporary, "正表"): merge_fragment(main_merges, phonetic=True),
-            sheet_part_for(temporary, "Sheet1"): merge_fragment(rank_merges),
-        }
-        normalize_package(temporary, output, fragments)
+        normalize_package(
+            temporary,
+            output,
+            {
+                "正表": merge_fragment(main_merges, phonetic=True),
+                "Sheet1": merge_fragment(rank_merges),
+            },
+        )
     finally:
         if temporary.exists():
             temporary.unlink()

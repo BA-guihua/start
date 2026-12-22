@@ -1,12 +1,8 @@
 """好感规划流水线：数据整理、校验门槛与采样插值。"""
 
 import base64
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import gift
 

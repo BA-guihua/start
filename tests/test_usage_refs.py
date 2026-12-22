@@ -1,23 +1,20 @@
 """collect_refs 的口径测试：只借不用（a）与不带该学生（w）的最高排名。"""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-
 import duckdb
+import pytest
 
 import usage
 
 RANK_SQL = "select crunid, rank as rk from complete_runs"
 
 
-def fixture():
-    connection = duckdb.connect()
-    connection.execute("create table students (sid integer, runid integer, slot integer, assist boolean)")
-    connection.execute("create table runs (runid integer, crunid integer)")
-    connection.execute("create table complete_runs (crunid integer, rank integer)")
-    connection.executemany(
+@pytest.fixture()
+def connection():
+    conn = duckdb.connect()
+    conn.execute("create table students (sid integer, runid integer, slot integer, assist boolean)")
+    conn.execute("create table runs (runid integer, crunid integer)")
+    conn.execute("create table complete_runs (crunid integer, rank integer)")
+    conn.executemany(
         "insert into students values (?, ?, ?, ?)",
         [
             # c1（第 1 名）：只借 100
@@ -43,35 +40,30 @@ def fixture():
             (100, 51, 1, None),
         ],
     )
-    connection.executemany(
+    conn.executemany(
         "insert into runs values (?, ?)",
         [(11, 1), (21, 2), (31, 3), (32, 3), (41, 4), (42, 4), (43, 4), (44, 4), (51, 5)],
     )
-    connection.executemany(
+    conn.executemany(
         "insert into complete_runs values (?, ?)",
         [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)],
     )
-    return connection
-
-
-def test_只借不用要求全程没有自出():
-    connection = fixture()
     try:
-        refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
+        yield conn
     finally:
-        connection.close()
+        conn.close()
+
+
+def test_只借不用要求全程没有自出(connection):
+    refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
 
     assert refs[100]["a"] == {"r": 1, "t": [[100, 200, 300]]}
     # c3 借过但也自出过，c5 的 assist 缺失按自出算，都不该出现在 a 里
     assert refs[100]["a"]["r"] == 1
 
 
-def test_不带该学生取没有任何队伍含该学生的最高名次():
-    connection = fixture()
-    try:
-        refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
-    finally:
-        connection.close()
+def test_不带该学生取没有任何队伍含该学生的最高名次(connection):
+    refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
 
     # 100：只有 c4 完全没带，且只取前 3 支队伍（按 runid 升序）
     assert refs[100]["w"]["r"] == 4
@@ -80,37 +72,25 @@ def test_不带该学生取没有任何队伍含该学生的最高名次():
     assert refs[300]["w"] == {"r": 2, "t": [[100, 200]]}
 
 
-def test_所有玩家都带过该学生时没有_w():
-    connection = fixture()
-    try:
-        # 让 c5 也带上 200：此时每个玩家都有 200
-        connection.execute("insert into students values (200, 51, 2, false)")
-        refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
-    finally:
-        connection.close()
+def test_所有玩家都带过该学生时没有_w(connection):
+    # 让 c5 也带上 200：此时每个玩家都有 200
+    connection.execute("insert into students values (200, 51, 2, false)")
+    refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
 
     # 没人只借不用，也没有「不带 200」的玩家：整个学生都不出现在结果里
     assert 200 not in refs
 
 
-def test_只借不用缺席时仍然给出_w():
-    connection = fixture()
-    try:
-        refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
-    finally:
-        connection.close()
+def test_只借不用缺席时仍然给出_w(connection):
+    refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
 
     # 200 没人借过，所以没有 a；只有 c5 没带 200
     assert "a" not in refs[200]
     assert refs[200]["w"] == {"r": 5, "t": [[100]]}
 
 
-def test_没有队伍记录的玩家不参与排名():
-    connection = fixture()
-    try:
-        connection.execute("insert into complete_runs values (9, 0)")
-        refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
-    finally:
-        connection.close()
+def test_没有队伍记录的玩家不参与排名(connection):
+    connection.execute("insert into complete_runs values (9, 0)")
+    refs = usage.collect_refs(connection, "students", "runs", RANK_SQL)
 
     assert refs[100]["w"]["r"] == 4

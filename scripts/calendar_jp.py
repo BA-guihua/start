@@ -38,6 +38,7 @@ from pipeline_common import (
     fetch_text,
     make_status,
     now_iso,
+    pick_jp_raid_block,
     read_json,
     read_status,
     status_counts,
@@ -322,21 +323,7 @@ def index_event_open(payload: Any) -> dict[int, int]:
 
 def _pick_jp_block(blocks: Sequence[Any]) -> Mapping[str, Any]:
     """日服是最早开服的区服：取最早一期的开始时间最小的那个赛季块。"""
-    best: tuple[int, Mapping[str, Any]] | None = None
-    for block in blocks:
-        if not isinstance(block, Mapping):
-            continue
-        starts = [
-            season.get("Start")
-            for season in block.get("Seasons") or []
-            if isinstance(season, Mapping) and isinstance(season.get("Start"), (int, float))
-        ]
-        if not starts:
-            continue
-        candidate = (int(min(starts)), block)
-        if best is None or candidate[0] < best[0]:
-            best = candidate
-    return best[1] if best else {}
+    return pick_jp_raid_block(blocks)
 
 
 def _index_seasons(seasons: Iterable[Any]) -> tuple[dict[int, int], dict[int, int]]:
@@ -371,16 +358,21 @@ def _alias_set(*values: Any) -> tuple[str, ...]:
     return tuple(sorted(alias for alias in aliases if alias))
 
 
+def _index_by_id(payload: Any, key: str) -> dict[int, Mapping[str, Any]]:
+    indexed: dict[int, Mapping[str, Any]] = {}
+    if isinstance(payload, Mapping):
+        for item in payload.get(key) or []:
+            if isinstance(item, Mapping) and isinstance(item.get("Id"), int):
+                indexed[item["Id"]] = item
+    return indexed
+
+
 def index_raids(cn_payload: Any, en_payload: Any = None) -> tuple[dict[int, str], dict[int, tuple[str, ...]]]:
     names: dict[int, str] = {}
     aliases: dict[int, tuple[str, ...]] = {}
     if not isinstance(cn_payload, Mapping):
         return names, aliases
-    english: dict[int, Mapping[str, Any]] = {}
-    if isinstance(en_payload, Mapping):
-        for item in en_payload.get("Raid") or []:
-            if isinstance(item, Mapping) and isinstance(item.get("Id"), int):
-                english[item["Id"]] = item
+    english = _index_by_id(en_payload, "Raid")
     for item in cn_payload.get("Raid") or []:
         if not isinstance(item, Mapping) or not isinstance(item.get("Id"), int):
             continue
@@ -403,11 +395,7 @@ def index_multifloor(cn_payload: Any, en_payload: Any = None) -> tuple[dict[str,
     entries: list[dict[str, Any]] = []
     if not isinstance(cn_payload, Mapping):
         return ()
-    english: dict[int, Mapping[str, Any]] = {}
-    if isinstance(en_payload, Mapping):
-        for item in en_payload.get("MultiFloorRaid") or []:
-            if isinstance(item, Mapping) and isinstance(item.get("Id"), int):
-                english[item["Id"]] = item
+    english = _index_by_id(en_payload, "MultiFloorRaid")
     for item in cn_payload.get("MultiFloorRaid") or []:
         if not isinstance(item, Mapping) or not isinstance(item.get("Id"), int):
             continue
@@ -462,6 +450,24 @@ def build_lookups(
 # ---------------------------------------------------------------------------
 
 
+def _best_alias_score(norm: str, aliases: Iterable[str]) -> int | None:
+    best: int | None = None
+    for alias in aliases:
+        if len(alias) < 3:
+            continue
+        if norm == alias:
+            score = 1000 + len(alias)
+        elif norm.startswith(alias) or alias.startswith(norm):
+            score = 100 + len(alias)
+        elif alias in norm:
+            score = 10 + len(alias)
+        else:
+            continue
+        if best is None or score > best:
+            best = score
+    return best
+
+
 def match_by_name(title: str, aliases: Mapping[int, tuple[str, ...]]) -> int | None:
     """按英文首领名匹配 SchaleDB 首领：完全相同 > 前缀 > 包含。"""
     norm = normalize(title)
@@ -469,19 +475,9 @@ def match_by_name(title: str, aliases: Mapping[int, tuple[str, ...]]) -> int | N
         return None
     best: tuple[int, int] | None = None
     for raid_id, names in aliases.items():
-        for alias in names:
-            if len(alias) < 3:
-                continue
-            if norm == alias:
-                score = 1000 + len(alias)
-            elif norm.startswith(alias) or alias.startswith(norm):
-                score = 100 + len(alias)
-            elif alias in norm:
-                score = 10 + len(alias)
-            else:
-                continue
-            if best is None or score > best[0]:
-                best = (score, raid_id)
+        score = _best_alias_score(norm, names)
+        if score is not None and (best is None or score > best[0]):
+            best = (score, raid_id)
     return best[1] if best else None
 
 
@@ -506,19 +502,9 @@ def match_multifloor(title: str, armor: str, lookups: Lookups) -> dict[str, Any]
     for entry in lookups.multifloor:
         if armor and entry["armor"] and entry["armor"] != armor:
             continue
-        for alias in entry["aliases"]:
-            if len(alias) < 3:
-                continue
-            if norm == alias:
-                score = 1000 + len(alias)
-            elif norm.startswith(alias) or alias.startswith(norm):
-                score = 100 + len(alias)
-            elif alias in norm:
-                score = 10 + len(alias)
-            else:
-                continue
-            if best is None or score > best[0]:
-                best = (score, entry)
+        score = _best_alias_score(norm, entry["aliases"])
+        if score is not None and (best is None or score > best[0]):
+            best = (score, entry)
     return best[1] if best else None
 
 
@@ -566,6 +552,72 @@ def _armors_for(kind: str, details: Mapping[str, str], season: int | None, looku
     return [item]
 
 
+def _apply_banner(entry: dict[str, Any], details: Mapping[str, str], lookups: Lookups, stats: Counter) -> dict[str, Any]:
+    students = []
+    for name, student_id in parse_students(details.get("students", "")):
+        localized = lookups.students.get(student_id)
+        if localized is None:
+            stats["unmatched_students"] += 1
+        students.append({"id": student_id, "name": localized or name})
+    entry["students"] = students
+    if students:
+        entry["title"] = "、".join(student["name"] for student in students)
+    return entry
+
+
+def _apply_event(entry: dict[str, Any], details: Mapping[str, str], lookups: Lookups, stats: Counter) -> dict[str, Any]:
+    event_id = match_event(details, lookups)
+    if event_id is None:
+        stats["unmatched_events"] += 1
+        stats["unmatched_titles"] += 1
+        return entry
+    entry["title"] = lookups.event_names[event_id]
+    entry["source"] = EVENT_PAGE.format(id=event_id)
+    opened = lookups.event_open.get(event_id)
+    if opened is not None and not details.get("rerun"):
+        if jst_date(epoch_to_utc(opened)) != entry["start"]:
+            stats["event_date_mismatch"] += 1
+    return entry
+
+
+def _apply_frr(
+    entry: dict[str, Any],
+    title_en: str,
+    details: Mapping[str, str],
+    lookups: Lookups,
+    stats: Counter,
+) -> dict[str, Any]:
+    matched = match_multifloor(title_en, details.get("armor", ""), lookups)
+    if matched and matched["name"]:
+        entry["title"] = matched["name"]
+        stats["matched_multifloor"] += 1
+    else:
+        stats["unmatched_multifloor"] += 1
+        stats["unmatched_titles"] += 1
+    return entry
+
+
+def _apply_raid(
+    entry: dict[str, Any],
+    kind: str,
+    start: datetime,
+    season: int | None,
+    title_en: str,
+    lookups: Lookups,
+    stats: Counter,
+) -> dict[str, Any]:
+    raid_id = match_raid(kind, start, season, title_en, lookups)
+    name = lookups.raid_names.get(raid_id) if raid_id is not None else None
+    if raid_id is None or not name:
+        stats["unmatched_raids"] += 1
+        stats["unmatched_titles"] += 1
+        entry["title"] = clean_raid_title(title_en) or title_en
+        return entry
+    entry["title"] = name
+    entry["source"] = RAID_PAGE.format(id=raid_id)
+    return entry
+
+
 def build_entry(row: Mapping[str, str], lookups: Lookups, stats: Counter) -> dict[str, Any] | None:
     kind = kind_of(row.get("Track", ""))
     if kind is None:
@@ -593,52 +645,14 @@ def build_entry(row: Mapping[str, str], lookups: Lookups, stats: Counter) -> dic
         entry["season"] = season
 
     if kind == "banner":
-        students = []
-        for name, student_id in parse_students(details.get("students", "")):
-            localized = lookups.students.get(student_id)
-            if localized is None:
-                stats["unmatched_students"] += 1
-            students.append({"id": student_id, "name": localized or name})
-        entry["students"] = students
-        if students:
-            entry["title"] = "、".join(student["name"] for student in students)
-        return entry
-
+        return _apply_banner(entry, details, lookups, stats)
     if kind == "event":
-        event_id = match_event(details, lookups)
-        if event_id is None:
-            stats["unmatched_events"] += 1
-            stats["unmatched_titles"] += 1
-            return entry
-        entry["title"] = lookups.event_names[event_id]
-        entry["source"] = EVENT_PAGE.format(id=event_id)
-        opened = lookups.event_open.get(event_id)
-        if opened is not None and not details.get("rerun"):
-            if jst_date(epoch_to_utc(opened)) != entry["start"]:
-                stats["event_date_mismatch"] += 1
-        return entry
+        return _apply_event(entry, details, lookups, stats)
 
     entry["armors"] = _armors_for(kind, details, season, lookups)
     if kind == "frr":
-        matched = match_multifloor(title_en, details.get("armor", ""), lookups)
-        if matched and matched["name"]:
-            entry["title"] = matched["name"]
-            stats["matched_multifloor"] += 1
-        else:
-            stats["unmatched_multifloor"] += 1
-            stats["unmatched_titles"] += 1
-        return entry
-
-    raid_id = match_raid(kind, start, season, title_en, lookups)
-    name = lookups.raid_names.get(raid_id) if raid_id is not None else None
-    if raid_id is None or not name:
-        stats["unmatched_raids"] += 1
-        stats["unmatched_titles"] += 1
-        entry["title"] = clean_raid_title(title_en) or title_en
-        return entry
-    entry["title"] = name
-    entry["source"] = RAID_PAGE.format(id=raid_id)
-    return entry
+        return _apply_frr(entry, title_en, details, lookups, stats)
+    return _apply_raid(entry, kind, start, season, title_en, lookups, stats)
 
 
 def entry_key(entry: Mapping[str, Any]) -> tuple[str, str, str, str]:
@@ -693,6 +707,44 @@ def _is_real_date(value: str) -> bool:
     return True
 
 
+def _validate_banner_students(entry: Mapping[str, Any], title: str) -> None:
+    students = entry.get("students")
+    if not isinstance(students, list) or not students:
+        raise PipelineError(f"卡池缺少学生：{title!r}")
+    for student in students:
+        if not isinstance(student, Mapping) or not isinstance(student.get("id"), int):
+            raise PipelineError(f"学生字段非法：{student!r}")
+        if not str(student.get("name") or "").strip():
+            raise PipelineError(f"学生缺名：{student!r}")
+
+
+def _validate_entry(entry: Mapping[str, Any]) -> None:
+    kind = str(entry.get("kind"))
+    title = str(entry.get("title") or "").strip()
+    start = str(entry.get("start") or "")
+    end = str(entry.get("end") or "")
+    if kind not in KINDS:
+        raise PipelineError(f"未知类别：{kind!r}")
+    if not title:
+        raise PipelineError(f"条目标题为空：{entry!r}")
+    if not _is_real_date(start) or not _is_real_date(end):
+        raise PipelineError(f"非法日期：{start!r} ~ {end!r}")
+    if start > end:
+        raise PipelineError(f"开始晚于结束：{title!r} {start} > {end}")
+    for field in ("from", "until"):
+        value = entry.get(field)
+        if value is not None and not MINUTE_RE.match(str(value)):
+            raise PipelineError(f"非法时间：{field}={value!r}")
+    if not str(entry.get("source") or "").startswith("https://"):
+        raise PipelineError(f"来源链接非法：{entry.get('source')!r}")
+    if not isinstance(entry.get("predicted"), bool):
+        raise PipelineError(f"predicted 不是布尔值：{entry!r}")
+    if kind == "banner":
+        _validate_banner_students(entry, title)
+    if kind in ("raid", "grand", "frr") and not isinstance(entry.get("armors"), list):
+        raise PipelineError(f"作战缺少护甲字段：{title!r}")
+
+
 def validate_entries(
     entries: Sequence[Mapping[str, Any]],
     *,
@@ -710,37 +762,7 @@ def validate_entries(
 
     seen: set[tuple[str, str, str, str]] = set()
     for entry in entries:
-        kind = str(entry.get("kind"))
-        title = str(entry.get("title") or "").strip()
-        start = str(entry.get("start") or "")
-        end = str(entry.get("end") or "")
-        if kind not in KINDS:
-            raise PipelineError(f"未知类别：{kind!r}")
-        if not title:
-            raise PipelineError(f"条目标题为空：{entry!r}")
-        if not _is_real_date(start) or not _is_real_date(end):
-            raise PipelineError(f"非法日期：{start!r} ~ {end!r}")
-        if start > end:
-            raise PipelineError(f"开始晚于结束：{title!r} {start} > {end}")
-        for field in ("from", "until"):
-            value = entry.get(field)
-            if value is not None and not MINUTE_RE.match(str(value)):
-                raise PipelineError(f"非法时间：{field}={value!r}")
-        if not str(entry.get("source") or "").startswith("https://"):
-            raise PipelineError(f"来源链接非法：{entry.get('source')!r}")
-        if not isinstance(entry.get("predicted"), bool):
-            raise PipelineError(f"predicted 不是布尔值：{entry!r}")
-        if kind == "banner":
-            students = entry.get("students")
-            if not isinstance(students, list) or not students:
-                raise PipelineError(f"卡池缺少学生：{title!r}")
-            for student in students:
-                if not isinstance(student, Mapping) or not isinstance(student.get("id"), int):
-                    raise PipelineError(f"学生字段非法：{student!r}")
-                if not str(student.get("name") or "").strip():
-                    raise PipelineError(f"学生缺名：{student!r}")
-        if kind in ("raid", "grand", "frr") and not isinstance(entry.get("armors"), list):
-            raise PipelineError(f"作战缺少护甲字段：{title!r}")
+        _validate_entry(entry)
         key = entry_key(entry)
         if key in seen:
             raise PipelineError(f"重复条目：{key}")

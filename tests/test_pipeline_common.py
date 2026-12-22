@@ -2,12 +2,9 @@
 
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import pipeline_common as common
 
@@ -200,3 +197,34 @@ def test_pipelines_share_pipeline_error_class():
     assert calendar_jp.PipelineError is common.PipelineError
     assert gift.PipelineError is common.PipelineError
     assert usage.PipelineError is common.PipelineError
+
+
+def test_pick_jp_raid_block_selects_earliest_season():
+    blocks = [
+        {"name": "later", "Seasons": [{"Start": 2000}]},
+        {"name": "empty", "Seasons": []},
+        {"name": "jp", "Seasons": [{"Start": 1000}, {"Start": 1500}]},
+    ]
+    assert common.pick_jp_raid_block(blocks)["name"] == "jp"
+    assert common.pick_jp_raid_block([]) == {}
+
+
+def test_run_pipeline_with_status_success_and_failure(tmp_path):
+    status_path = tmp_path / "status.json"
+    code = common.run_pipeline_with_status(status_path, lambda _ts: {"items": 5})
+    assert code == 0
+    ok_status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert ok_status["ok"] is True
+    assert ok_status["counts"] == {"items": 5}
+    last_ok = ok_status["last_success"]
+
+    def broken(_ts):
+        raise common.PipelineError("上游不可达")
+
+    code = common.run_pipeline_with_status(status_path, broken)
+    assert code == 1
+    fail_status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert fail_status["ok"] is False
+    assert fail_status["error"] == "上游不可达"
+    assert fail_status["last_success"] == last_ok
+    assert fail_status["counts"] == {"items": 5}
