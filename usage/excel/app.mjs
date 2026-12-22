@@ -14,6 +14,9 @@ import {
 import { XLSX_MIME, buildWorkbook } from './workbook.mjs';
 import { armorLabel } from '../core.mjs';
 import { readBytes, readJson as fetchJson } from '../../assets/data.mjs';
+import { readStorageJson, writeStorageJson } from '../../assets/storage.mjs';
+import { downloadBlob } from '../../assets/download.mjs';
+import { createAvatarSheet } from '../../assets/avatar.mjs';
 
 const DATA = new URL('../../data/', import.meta.url);
 const PAGE = new URL('../', import.meta.url);
@@ -32,20 +35,12 @@ let exporting = false;
 let rules = readStoredRules();
 
 function readStoredRules() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return Array.isArray(stored) ? stored : [];
-  } catch {
-    return [];
-  }
+  const stored = readStorageJson(STORAGE_KEY, []);
+  return Array.isArray(stored) ? stored : [];
 }
 
 function saveRules() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(rules));
-  } catch {
-    // 隐私模式下 localStorage 不可用，规则只在本次会话内有效。
-  }
+  writeStorageJson(STORAGE_KEY, rules);
 }
 
 function element(tag, className, text) {
@@ -75,12 +70,7 @@ function message(text, failed = false) {
 
 function avatar(student) {
   const icon = element('span', 'avatar', student.name.slice(0, 1));
-  const position = avatars?.idx?.[String(student.id)];
-  if (position !== undefined) {
-    const size = 34;
-    icon.style.backgroundImage = `url("${new URL(avatars.src, PAGE).href}")`;
-    icon.style.backgroundSize = `${avatars.cols * size}px auto`;
-    icon.style.backgroundPosition = `${-(position % avatars.cols) * size}px ${-Math.floor(position / avatars.cols) * size}px`;
+  if (avatars?.applySprite(icon, student.id, 34, { autoHeight: true })) {
     icon.textContent = '';
   }
   icon.setAttribute('aria-hidden', 'true');
@@ -290,7 +280,7 @@ async function load() {
     }
     model = prepareModel(catalog);
     snapshot = compact;
-    avatars = avatarIndex;
+    avatars = createAvatarSheet(avatarIndex, { baseUrl: PAGE });
     message('');
 
     for (const key of Object.keys(choices)) choices[key] = studentBy(choices[key]?.id);
@@ -353,12 +343,7 @@ $('export').addEventListener('click', async () => {
     });
     const template = await readBytes(import.meta.url, 'template.xlsx', { bust: true });
     const bytes = await buildWorkbook({ template, students, JSZip: globalThis.JSZip });
-    const url = URL.createObjectURL(new Blob([bytes], { type: XLSX_MIME }));
-    const link = element('a');
-    link.href = url;
-    link.download = `就业统计_${first.name}至${last.name}.xlsx`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    downloadBlob(new Blob([bytes], { type: XLSX_MIME }), `就业统计_${first.name}至${last.name}.xlsx`, { revokeAfterMs: 5000 });
     message('已生成 Excel。');
   } catch (error) {
     message(`导出失败：${error.message}`, true);

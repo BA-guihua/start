@@ -22,8 +22,9 @@ import {
   sortStudents,
   visibleEntries,
 } from './core.mjs';
-import { formatBeijingTime } from './excel/statistics.mjs';
 import { readJson } from '../assets/data.mjs';
+import { formatBeijingTime } from '../assets/time.mjs';
+import { readStorageText, writeStorageText } from '../assets/storage.mjs';
 
 const DATA = new URL('../data/', import.meta.url);
 
@@ -442,12 +443,8 @@ function renderDetail() {
 /* ---------- 交互 ---------- */
 
 function persist() {
-  try {
-    if (state.sid != null) localStorage.setItem('ba-usage-sid', String(state.sid));
-    if (state.raidKey) localStorage.setItem('ba-usage-raid', state.raidKey);
-  } catch {
-    // 隐私模式下 localStorage 不可用，忽略即可。
-  }
+  if (state.sid != null) writeStorageText('ba-usage-sid', state.sid);
+  if (state.raidKey) writeStorageText('ba-usage-raid', state.raidKey);
 }
 
 let selectSeq = 0;
@@ -604,14 +601,8 @@ async function boot() {
     }
   });
 
-  let savedId = null;
-  let savedKey = null;
-  try {
-    savedId = Number(localStorage.getItem('ba-usage-sid')) || null;
-    savedKey = localStorage.getItem('ba-usage-raid');
-  } catch {
-    // 隐私模式下 localStorage 不可用，忽略即可。
-  }
+  const savedId = Number(readStorageText('ba-usage-sid')) || null;
+  const savedKey = readStorageText('ba-usage-raid');
   if (savedId && state.studentById.has(savedId)) await selectStudent(savedId, savedKey);
 }
 

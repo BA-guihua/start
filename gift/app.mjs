@@ -1,6 +1,9 @@
-import { plan, planWithoutInventory } from './planner.mjs';
+import { UNIVERSAL_GIFT, plan, planWithoutInventory } from './planner.mjs';
 import { findGiftRows, readGiftQuantity } from './scan.mjs';
 import { readJson } from '../assets/data.mjs';
+import { formatBeijingTime } from '../assets/time.mjs';
+import { readStorageJson, writeStorageJson } from '../assets/storage.mjs';
+import { canvasToPngBlob, downloadBlob } from '../assets/download.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DATA = new URL('../data/', import.meta.url);
@@ -31,12 +34,7 @@ function sanitizeState(raw) {
   };
 }
 
-let state = { ...DEFAULT_STATE, targets: [], inventory: {} };
-try {
-  state = sanitizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));
-} catch {
-  /* 本地存储不可用时按默认值运行 */
-}
+let state = sanitizeState(readStorageJson(STORAGE_KEY));
 
 let students = new Map();
 let gifts = [];
@@ -55,11 +53,7 @@ function save() {
   exportPlan = null;
   $('export').disabled = true;
   $('exportStatus').textContent = '';
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    /* 隐私模式下写入失败不影响本次计算 */
-  }
+  writeStorageJson(STORAGE_KEY, state);
   $('result').textContent = '点击生成分配方案，查看当前设置的结果。';
 }
 
@@ -94,7 +88,7 @@ function normalize(value) {
 }
 
 function isPurple(gift) {
-  return gift.rarity === 'SSR' && gift.id !== 5999;
+  return gift.rarity === 'SSR' && gift.id !== UNIVERSAL_GIFT;
 }
 
 function giftIcon(gift, forExport = false) {
@@ -129,17 +123,7 @@ function avatar(student, forExport = false) {
 }
 
 function beijingTime(iso) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return formatBeijingTime(iso, { separator: '/', fallback: '—' });
 }
 
 /** 好感数据只随同步变化，读取时固定穿透缓存，避免拿到上次的礼物库存口径。 */
@@ -464,17 +448,9 @@ async function exportPng() {
       y += heights[index] + 12;
     });
 
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const blob = await canvasToPngBlob(canvas, 'PNG unavailable');
     if (exportPlan !== current) return;
-    if (!blob) throw Error('PNG unavailable');
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.href = url;
-    link.download = '礼物分配方案.png';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    downloadBlob(blob, '礼物分配方案.png');
     $('exportStatus').textContent = '已生成 PNG 下载。';
   } catch {
     if (exportPlan === current) $('exportStatus').textContent = '无法导出图片。';
@@ -521,9 +497,7 @@ async function scanScreenshot() {
     const frameCtx = frame.getContext('2d', { willReadFrequently: true });
     frameCtx.drawImage(source, 0, 0);
 
-    const response = await fetch(new URL('gift-templates.json', DATA), { cache: 'no-store' });
-    if (!response.ok) throw Error('模板读取失败');
-    const templates = Object.entries(await response.json())
+    const templates = Object.entries(await readData('gift-templates.json'))
       .map(([id, value]) => [id, Uint8Array.from(atob(value), (char) => char.charCodeAt(0))]);
 
     const pixels = frameCtx.getImageData(0, 0, frame.width, frame.height);
@@ -575,8 +549,8 @@ async function init() {
     readData('gift-students.json'),
     readData('gift-items.json'),
     readData('bond-levels.json'),
+    loadStatus(),
   ]);
-  loadStatus();
   students = new Map(rosterData.students.map((student) => [student.id, student]));
   gifts = itemData.items;
   levels = levelData.levels;

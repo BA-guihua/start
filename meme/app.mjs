@@ -6,6 +6,8 @@
 // - 所有子项目下方统一的结果展示区（支持一键复制图片与导出 PNG）
 
 import { readJson } from '../assets/data.mjs';
+import { createAvatarSheet } from '../assets/avatar.mjs';
+import { downloadUrl } from '../assets/download.mjs';
 import { filterStudents, outputFilename } from './core.mjs';
 import { renderGiftCard } from './renderer.mjs';
 
@@ -38,6 +40,7 @@ const state = {
   students: [],
   items: [],
   avatarsMeta: null,
+  avatarSheet: null,
   builtInBases: {},
   selectedStudent: null,
   filtered: [],
@@ -57,21 +60,12 @@ function setStatus(message, isError = false) {
 }
 
 function applyAvatarStyle(el, studentId, sizePx) {
-  const meta = state.avatarsMeta;
-  const idx = meta?.idx?.[String(studentId)];
-  if (idx == null) {
-    el.style.backgroundImage = 'none';
-    el.classList.add('is-empty');
+  if (state.avatarSheet?.applySprite(el, studentId, sizePx)) {
+    el.classList.remove('is-empty');
     return;
   }
-  const cols = meta.cols;
-  const rows = Math.ceil(Object.keys(meta.idx).length / cols);
-  const col = idx % cols;
-  const row = Math.floor(idx / cols);
-  el.classList.remove('is-empty');
-  el.style.backgroundImage = `url("${new URL('usage-avatars.webp', DATA_BASE).href}")`;
-  el.style.backgroundSize = `${cols * sizePx}px ${rows * sizePx}px`;
-  el.style.backgroundPosition = `${-col * sizePx}px ${-row * sizePx}px`;
+  el.style.backgroundImage = 'none';
+  el.classList.add('is-empty');
 }
 
 function updateSelectedDisplay() {
@@ -288,12 +282,7 @@ async function handleCopy() {
 
 function handleDownload() {
   if (!state.lastObjectUrl) return;
-  const link = document.createElement('a');
-  link.href = state.lastObjectUrl;
-  link.download = state.lastFilename || 'ba-gift-card.png';
-  document.body.append(link);
-  link.click();
-  link.remove();
+  downloadUrl(state.lastObjectUrl, state.lastFilename || 'ba-gift-card.png');
 }
 
 function bindEvents() {
@@ -368,6 +357,7 @@ async function init() {
     state.students = studentsData.students || [];
     state.items = itemsData.items || [];
     state.avatarsMeta = avatarsData;
+    state.avatarSheet = createAvatarSheet(avatarsData, { baseUrl: import.meta.url });
     state.builtInBases = manifestData.bases || {};
 
     // 默认选中胡桃（10140）或第一个内置 Q 版底图学生，方便直接体验

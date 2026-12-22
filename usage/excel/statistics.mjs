@@ -9,8 +9,9 @@
 // 否则 Excel 与页面会各自漂移。
 
 import { BRACKETS, THRESHOLD, formatDate } from '../core.mjs';
+import { formatBeijingTime } from '../../assets/time.mjs';
 
-export { BRACKETS, THRESHOLD, formatDate };
+export { BRACKETS, THRESHOLD, formatBeijingTime, formatDate };
 
 export const BRACKET_LABELS = {
   '1-20000名': '一档 · 前 20,000 名',
@@ -53,16 +54,6 @@ export function entryKey(battleKey, bracket) {
 /** 规则的去重键：学生 + 场次 + 分段。 */
 export function ruleKey(rule) {
   return [rule.student, rule.battle, rule.bracket].join('|');
-}
-
-export function formatBeijingTime(iso) {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return String(iso);
-  const shifted = new Date(date.getTime() + 8 * 3600 * 1000);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} `
-    + `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`;
 }
 
 /** 场次展示名：赛季 +（护甲）+ 地形 + 标题。 */

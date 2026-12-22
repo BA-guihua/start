@@ -32,9 +32,10 @@ import {
 } from './core.mjs';
 
 import { createKindIcon } from './icons.mjs';
+import { readJson } from '../assets/data.mjs';
+import { readStorageText, writeStorageJson } from '../assets/storage.mjs';
 
-const DATA_URL = new URL('../data/calendar.json', import.meta.url);
-const STATUS_URL = new URL('../data/calendar-status.json', import.meta.url);
+const DATA_BASE = new URL('../data/', import.meta.url);
 
 // 泳道内每行横条占用的高度（横条 28px + 间距）。
 const LANE_ROW_HEIGHT = 33;
@@ -357,19 +358,11 @@ function hideResults() {
 /* ------------------------------------------------------------------ */
 
 function loadHistory() {
-  try {
-    recent = sanitizeHistory(localStorage.getItem(HISTORY_KEY));
-  } catch {
-    recent = [];
-  }
+  recent = sanitizeHistory(readStorageText(HISTORY_KEY));
 }
 
 function saveHistory() {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(recent));
-  } catch {
-    // 隐私模式等场景下写不进去：忽略，历史只在本次会话内有效。
-  }
+  writeStorageJson(HISTORY_KEY, recent);
   paintHistory();
 }
 
@@ -406,9 +399,7 @@ function paintHistory() {
 
 async function readSyncStatus() {
   try {
-    const response = await fetch(STATUS_URL, { cache: 'no-store' });
-    if (!response.ok) return null;
-    const data = await response.json();
+    const data = await readJson(DATA_BASE, 'calendar-status.json', { bust: true });
     return data && typeof data === 'object' ? data : null;
   } catch {
     return null;
@@ -432,16 +423,16 @@ async function load() {
   button.disabled = true;
   setStatus('正在读取排期…');
   try {
-    const response = await fetch(DATA_URL, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const payload = await response.json();
+    const [payload, sync] = await Promise.all([
+      readJson(DATA_BASE, 'calendar.json', { bust: true }),
+      readSyncStatus(),
+    ]);
     const entries = normalizeEntries(payload);
     if (!entries.length) throw new Error('排期数据为空');
     state.entries = entries;
     state.updated = typeof payload.updated === 'string' ? payload.updated : '';
     $('coverage').textContent = coverageText(entries);
     render();
-    const sync = await readSyncStatus();
     setStatus(describeSnapshot(sync), sync && sync.ok === false ? 'error' : 'info');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

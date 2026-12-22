@@ -1,9 +1,9 @@
+import { readJson } from './data.mjs';
+
 const list = document.querySelector('#quickLinks');
 
 try {
-  const response = await fetch(new URL('../data/links.json', import.meta.url));
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const links = await response.json();
+  const links = await readJson(new URL('../data/', import.meta.url), 'links.json');
   list.replaceChildren(...links.map((link) => {
     const anchor = document.createElement('a');
     anchor.href = link.url;

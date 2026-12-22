@@ -5,6 +5,7 @@
 // 2. 内置 Q 版空白气泡底图（meme/assets/bases/manifest.json 登记的学生）
 // 3. 通用手绘气泡兜底模板（自动绘制手绘粗黑边纯白气泡 + 爱心 + 官方立绘/本地头像，保证 100% 可导出无跨域污染）
 
+import { canvasToPngBlob } from '../assets/download.mjs';
 import {
   computeBubbleLayout,
   detectBubbleInteriorMask,
@@ -256,12 +257,7 @@ export async function renderGiftCard({
     }
   }
 
-  const blob = await new Promise((resolve, reject) => {
-    canvas.toBlob((result) => {
-      if (result) resolve(result);
-      else reject(new Error('导出 PNG 图像失败'));
-    }, 'image/png');
-  });
+  const blob = await canvasToPngBlob(canvas, '导出 PNG 图像失败');
 
   return { canvas, blob, layers, mode };
 }
