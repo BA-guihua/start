@@ -168,19 +168,6 @@ a.tile:focus-visible {
   --tile-tint: #fdebf0;
 }
 
-.tile.pending {
-  --tile-accent: #687b92;
-  --tile-tint: #e9eef5;
-  border-style: dashed;
-  background: #f5f8fc;
-  box-shadow: none;
-  color: #526983;
-}
-
-.tile.pending .arrow {
-  color: #8293a6;
-}
-
 @media (max-width: 900px) {
   .quick-links {
     grid-template-columns: repeat(2, minmax(0, 1fr));
