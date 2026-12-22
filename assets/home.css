@@ -25,6 +25,8 @@ main {
 .hero-image {
   width: clamp(72px, 16vw, 168px);
   height: auto;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
   flex: none;
   border-radius: 16px;
   box-shadow: 0 5px 18px #31577e20;

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const [script, css] = await Promise.all([
+const [html, script, css] = await Promise.all([
+  readFile(new URL('../usage/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../usage/app.mjs', import.meta.url), 'utf8'),
   readFile(new URL('../usage/style.css', import.meta.url), 'utf8'),
 ]);
@@ -20,4 +21,9 @@ test('招募类型徽标有四种配色', () => {
   for (const name of ['r-perm', 'r-limit', 'r-event', 'r-fes']) {
     assert.match(css, new RegExp(`\\.recruit\\.${name}`), `缺少 .recruit.${name} 样式`);
   }
+});
+
+test('出场率查询页隐藏 Excel 导出入口', () => {
+  assert.match(html, /<a\s[^>]*id="excel-link"[^>]*\bhidden\b/, 'Excel 导出入口应带 hidden 属性');
+  assert.match(css, /\.excel-link\[hidden\]\s*\{\s*display:\s*none;?\s*\}/, '需要防止 .btn-refresh 的 display:flex 覆盖 [hidden]');
 });

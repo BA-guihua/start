@@ -40,3 +40,7 @@ test('页面留白比紧凑版更宽松', () => {
   assert.match(css, main, 'main 宽度与上下留白应放宽');
   assert.match(css, /\.tiles\s*\{[^}]*gap:\s*22px/, '功能卡片间距应放宽');
 });
+
+test('首页主视觉使用自定义头图', () => {
+  assert.match(html, /class="hero-image"[^>]*src="assets\/hero\.jpg"/);
+});

@@ -99,6 +99,10 @@ body {
   white-space: nowrap;
 }
 
+.excel-link[hidden] {
+  display: none;
+}
+
 .datum {
   padding: 7px 14px;
   min-width: 196px;
