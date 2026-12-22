@@ -24,7 +24,6 @@ const elements = {
   baseClear: document.getElementById('clearBaseBtn'),
   baseHint: document.getElementById('baseHint'),
   generateBtn: document.getElementById('generateBtn'),
-  previewThumb: document.getElementById('previewThumb'),
   status: document.getElementById('status'),
   outputSection: document.getElementById('outputSection'),
   outputTitle: document.getElementById('outputTitle'),

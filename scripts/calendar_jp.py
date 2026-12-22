@@ -95,10 +95,6 @@ STUDENT_RE = re.compile(r"(?P<name>[^,]+?)\((?P<id>\d+)(?P<flags>[^)]*)\)")
 TERRAIN_SUFFIX_RE = re.compile(r"_(Indoor|Outdoor|Street)$", re.IGNORECASE)
 
 
-class PipelineError(RuntimeError):
-    """流水线失败：保留旧快照，只写失败状态。"""
-
-
 # ---------------------------------------------------------------------------
 # 时间换算
 # ---------------------------------------------------------------------------
@@ -128,10 +124,6 @@ def jst_date(moment: datetime) -> str:
 
 def jst_minute(moment: datetime) -> str:
     return to_jst(moment).strftime("%Y-%m-%d %H:%M")
-
-
-def now_iso() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def epoch_to_utc(epoch: int | float) -> datetime:

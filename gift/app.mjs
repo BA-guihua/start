@@ -10,9 +10,30 @@ const MAX_TARGETS = 20;
 const AVATAR_URL = 'https://schaledb.com/images/student/icon/';
 const GIFT_ICON_URL = 'https://schaledb.com/images/item/icon/';
 
-const state = { targets: [], inventory: {}, cap: true, wide: false, strategy: 'priority', noInventory: false };
+const DEFAULT_STATE = { targets: [], inventory: {}, cap: true, wide: false, strategy: 'priority', noInventory: false };
+
+function sanitizeState(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_STATE, targets: [], inventory: {} };
+  const targets = Array.isArray(raw.targets)
+    ? raw.targets.filter((target) => target && typeof target === 'object' && Number.isFinite(Number(target.id)))
+    : [];
+  const inventory = raw.inventory && typeof raw.inventory === 'object' && !Array.isArray(raw.inventory)
+    ? { ...raw.inventory }
+    : {};
+  const strategy = raw.strategy === 'even' || raw.strategy === 'max' ? raw.strategy : 'priority';
+  return {
+    targets,
+    inventory,
+    cap: typeof raw.cap === 'boolean' ? raw.cap : DEFAULT_STATE.cap,
+    wide: typeof raw.wide === 'boolean' ? raw.wide : DEFAULT_STATE.wide,
+    strategy,
+    noInventory: typeof raw.noInventory === 'boolean' ? raw.noInventory : DEFAULT_STATE.noInventory,
+  };
+}
+
+let state = { ...DEFAULT_STATE, targets: [], inventory: {} };
 try {
-  Object.assign(state, JSON.parse(localStorage.getItem(STORAGE_KEY)) || {});
+  state = sanitizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));
 } catch {
   /* 本地存储不可用时按默认值运行 */
 }

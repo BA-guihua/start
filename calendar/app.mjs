@@ -41,9 +41,10 @@ const LANE_ROW_HEIGHT = 33;
 
 const $ = (id) => document.getElementById(id);
 
-function el(tag, text) {
+function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = text;
+  if (className) node.className = className;
   return node;
 }
 
@@ -98,15 +99,15 @@ function showDetail(entry) {
   const meta = $('detailMeta');
   meta.replaceChildren();
   if (entry.season !== null && entry.season !== undefined) {
-    meta.append(el('span', `第 ${entry.season} 期`)).className = 'detail-chip';
+    meta.append(el('span', `第 ${entry.season} 期`, 'detail-chip'));
   }
   const badges = armorBadges(entry.armors);
   if (badges) meta.append(badges);
   if ((entry.kind === 'raid' || entry.kind === 'grand' || entry.kind === 'frr') && !entry.armors?.length) {
-    meta.append(el('span', '护甲和难度待更新')).className = 'detail-chip muted';
+    meta.append(el('span', '护甲和难度待更新', 'detail-chip muted'));
   }
   if (entry.predicted) {
-    meta.append(el('span', '尚未官宣，仅为预测')).className = 'detail-chip muted';
+    meta.append(el('span', '尚未官宣，仅为预测', 'detail-chip muted'));
   }
 
   const names = $('detailNames');

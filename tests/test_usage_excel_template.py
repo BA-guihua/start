@@ -18,7 +18,7 @@ def templates(tmp_path_factory):
     target = tmp_path_factory.mktemp("template")
     for name in ("a", "b"):
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), str(target / f"{name}.xlsx")],
+            [sys.executable, "-X", "utf8", str(SCRIPT), str(target / f"{name}.xlsx")],
             cwd=ROOT,
             capture_output=True,
             text=True,

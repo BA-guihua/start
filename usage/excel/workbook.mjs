@@ -218,10 +218,6 @@ function rate(percent) {
   return Number.isFinite(value) ? value : null;
 }
 
-function shiftRefs(refs, shift) {
-  return refs.replace(/\d+/g, (row) => Number(row) + shift);
-}
-
 function withFontColor(fontXml, rgb) {
   const open = openTagOf(fontXml);
   const selfClosing = open.endsWith('/>');
@@ -233,22 +229,21 @@ function withFontColor(fontXml, rgb) {
   return `<font>${inner}</font>`;
 }
 
-function withFontId(xfXml, fontId) {
+function withXfAttr(xfXml, idAttr, applyAttr, id) {
   const open = openTagOf(xfXml);
   const attrs = parseAttributes(open)
-    .filter(([name]) => name !== 'fontId' && name !== 'applyFont');
-  attrs.push(['fontId', String(fontId)], ['applyFont', '1']);
+    .filter(([name]) => name !== idAttr && name !== applyAttr);
+  attrs.push([idAttr, String(id)], [applyAttr, '1']);
   const tag = `<xf ${formatAttributes(attrs)}`;
   return open.endsWith('/>') ? `${tag}/>` : `${tag}>${xfXml.slice(open.length)}`;
 }
 
+function withFontId(xfXml, fontId) {
+  return withXfAttr(xfXml, 'fontId', 'applyFont', fontId);
+}
+
 function withFillId(xfXml, fillId) {
-  const open = openTagOf(xfXml);
-  const attrs = parseAttributes(open)
-    .filter(([name]) => name !== 'fillId' && name !== 'applyFill');
-  attrs.push(['fillId', String(fillId)], ['applyFill', '1']);
-  const tag = `<xf ${formatAttributes(attrs)}`;
-  return open.endsWith('/>') ? `${tag}/>` : `${tag}>${xfXml.slice(open.length)}`;
+  return withXfAttr(xfXml, 'fillId', 'applyFill', fillId);
 }
 
 function renderFill({ pattern, fg, bg }) {
@@ -743,7 +738,7 @@ export async function buildWorkbook({ template, students, JSZip }) {
 
   zip.file(mainPath, main.xml);
   zip.file(rankPath, rank.xml);
-  zip.file('xl/workbook.xml', rank.book);
+  if (rank.book !== bookXml) zip.file('xl/workbook.xml', rank.book);
   zip.file('xl/styles.xml', styles.serialize());
 
   const commentPath = Object.keys(zip.files).find((name) => /^xl\/comments\/.*\.xml$/.test(name) || /^xl\/comments\d*\.xml$/.test(name));

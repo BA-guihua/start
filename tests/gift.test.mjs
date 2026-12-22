@@ -216,3 +216,17 @@ test('数量识别：裁剪尺寸放大四倍并留白', async () => {
     [(64 * 4 + 40) * (25 * 4 + 40) * 4, 64 * 4 + 40, 25 * 4 + 40],
   ]);
 });
+
+test('数量识别：贴边格子采样坐标钳制在画布内', async () => {
+  const frame = fakeFrame(60, 60);
+  const edgeCell = { x: 40, y: 10, scale: 1 };
+  let minAlpha = 255;
+  const count = await readGiftQuantity(frame, edgeCell, async (pixels) => {
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] < minAlpha) minAlpha = pixels[i];
+    }
+    return { text: 'x12', confidence: 92 };
+  });
+  assert.equal(count, 12);
+  assert.equal(minAlpha, 255);
+});

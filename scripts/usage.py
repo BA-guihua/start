@@ -108,10 +108,6 @@ AVATAR_SIZE = 64
 AVATAR_COLUMNS = 17
 
 
-class PipelineError(RuntimeError):
-    """流水线无法继续时抛出。"""
-
-
 def round2(value: float) -> float:
     """两位小数，与上游统计口径一致（银行家舍入）。"""
     return round(value, 2)
@@ -155,10 +151,6 @@ def decode_parquet(raw: bytes) -> bytes:
 # --------------------------------------------------------------------------- #
 # 上游元数据
 # --------------------------------------------------------------------------- #
-
-
-def normalize(text: Any) -> str:
-    return "".join(str(text or "").split()).lower()
 
 
 def load_roster(use_cache: bool) -> list[dict[str, Any]]:

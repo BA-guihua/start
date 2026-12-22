@@ -107,10 +107,13 @@ export async function readGiftQuantity(frame, cell, recognize) {
     const outputWidth = cropWidth * 4 + 40;
     const outputHeight = cropHeight * 4 + 40;
     const pixels = new Uint8ClampedArray(outputWidth * outputHeight * 4).fill(255);
+    const maxX = Math.max(0, frame.width - 1);
+    const maxY = Math.max(0, frame.height - 1);
     for (let y = 0; y < cropHeight * 4; y += 1) {
+      const sy = Math.max(0, Math.min(maxY, Math.floor(top + (y >> 2) * cell.scale)));
       for (let x = 0; x < cropWidth * 4; x += 1) {
-        const source =
-          (Math.floor(top + (y >> 2) * cell.scale) * frame.width + Math.floor(left + (x >> 2) * cell.scale)) * 4;
+        const sx = Math.max(0, Math.min(maxX, Math.floor(left + (x >> 2) * cell.scale)));
+        const source = (sy * frame.width + sx) * 4;
         const target = ((y + 20) * outputWidth + x + 20) * 4;
         const r = frame.data[source];
         const g = frame.data[source + 1];

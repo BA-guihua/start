@@ -190,3 +190,13 @@ def test_write_status_keeps_fixed_shape(tmp_path):
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert set(stored) == {"attempted", "last_success", "ok", "error", "counts"}
     assert stored["error"].startswith("PipelineError")
+
+
+def test_pipelines_share_pipeline_error_class():
+    import calendar_jp
+    import gift
+    import usage
+
+    assert calendar_jp.PipelineError is common.PipelineError
+    assert gift.PipelineError is common.PipelineError
+    assert usage.PipelineError is common.PipelineError

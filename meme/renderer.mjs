@@ -18,17 +18,21 @@ const SCHALE_PORTRAIT_TPL = 'https://schaledb.com/images/student/portrait/{id}.w
 const imageCache = new Map();
 
 function loadImage(src, { crossOrigin = null } = {}) {
+  const cacheable = !String(src).startsWith('blob:');
   const cacheKey = `${crossOrigin || ''}|${src}`;
-  if (imageCache.has(cacheKey)) return imageCache.get(cacheKey);
+  if (cacheable && imageCache.has(cacheKey)) return imageCache.get(cacheKey);
   const promise = new Promise((resolve, reject) => {
     const img = new Image();
     if (crossOrigin) img.crossOrigin = crossOrigin;
     img.decoding = 'async';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`加载图片失败：${src}`));
+    img.onerror = () => {
+      if (cacheable) imageCache.delete(cacheKey);
+      reject(new Error(`加载图片失败：${src}`));
+    };
     img.src = src;
   });
-  imageCache.set(cacheKey, promise);
+  if (cacheable) imageCache.set(cacheKey, promise);
   return promise;
 }
 

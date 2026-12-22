@@ -450,9 +450,12 @@ function persist() {
   }
 }
 
+let selectSeq = 0;
+
 async function selectStudent(sid, preferredKey = null) {
   const id = Number(sid);
   if (!state.studentById.has(id)) return;
+  const seq = ++selectSeq;
   state.sid = id;
   state.loading = true;
   renderStudents();
@@ -461,10 +464,13 @@ async function selectStudent(sid, preferredKey = null) {
     await loadEntries(id);
   } catch (error) {
     state.entries.set(id, []);
-    toast(`<span class="warn">读取学生数据失败：${escapeHtml(error.message)}</span>`, 5000);
+    if (seq === selectSeq) {
+      toast(`<span class="warn">读取学生数据失败：${escapeHtml(error.message)}</span>`, 5000);
+    }
   } finally {
-    state.loading = false;
+    if (seq === selectSeq) state.loading = false;
   }
+  if (seq !== selectSeq) return;
   const list = visibleEntries(currentEntries(), filterOptions());
   state.raidKey = preferredKey && list.some((entry) => entry.k === preferredKey)
     ? preferredKey
