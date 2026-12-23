@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="蔚蓝档案实用小插件下载：提供剪暂停视频工具、标准化轴本及悬浮窗、MuMu 点位工具等 Windows 绿色免安装工具。">
+  <title>插件下载 · 蔚蓝档案</title>
+  <link rel="icon" href="../assets/hero.svg">
+  <link rel="stylesheet" href="../assets/base.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header" data-nav></header>
+
+  <main class="container plugins-page">
+    <section class="title-card panel">
+      <div class="title-copy">
+        <h1>插件下载</h1>
+        <p>收录常用的蔚蓝档案 Windows 绿色小工具，安装包托管于 GitHub Releases，下载后完整解压即可使用。</p>
+      </div>
+      <a
+        id="releaseLink"
+        class="btn release-btn"
+        href="https://github.com/BA-guihua/start/releases/tag/plugins-v1"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        查看 Release 总览 ↗
+      </a>
+    </section>
+
+    <p id="status" class="status" aria-live="polite">正在读取插件清单…</p>
+
+    <section id="pluginList" class="plugin-list" aria-label="可下载插件列表"></section>
+
+    <section class="notice-card panel" aria-labelledby="noticeTitle">
+      <h2 id="noticeTitle">通用安装与安全说明</h2>
+      <ul class="notice-list">
+        <li><strong>完整解压后运行：</strong>请勿在压缩包预览窗口内直接双击运行 <code>.exe</code>，部分工具依赖同目录下的运行库或说明文件。</li>
+        <li><strong>Windows Defender 提示：</strong>个人开源小工具未购买代码签名证书，首次启动如弹出「Windows 已保护你的电脑」，点击「更多信息 → 仍要运行」即可。</li>
+        <li><strong>校验文件完整性：</strong>展开卡片内的「查看使用说明与 SHA-256 校验」可核对安装包哈希值（PowerShell 执行 <code>Get-FileHash 文件名</code>）。</li>
+        <li><strong>离线安全声明：</strong>以下工具均在本地运行，不注入游戏进程、不读取游戏内存、不含自动打轴或外挂功能。</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    安装包通过 GitHub Releases 分发。游戏内容与角色权利归游戏权利方所有。
+  </footer>
+
+  <script type="module" src="../assets/nav.js"></script>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

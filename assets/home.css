@@ -165,7 +165,7 @@ a.tile:focus-visible {
   --tile-tint: #e2f5ef;
 }
 
-.tile.meme {
+.tile.plugins {
   --tile-accent: #c84b6c;
   --tile-tint: #fdebf0;
 }

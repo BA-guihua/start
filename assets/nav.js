@@ -5,7 +5,7 @@ const pages = [
   { path: 'calendar/', label: '日服日历' },
   { path: 'gift/', label: '好感规划' },
   { path: 'usage/', label: '出场率查询' },
-  { path: 'meme/', label: '表情包生成' },
+  { path: 'plugins/', label: '插件下载' },
 ];
 
 for (const header of document.querySelectorAll('[data-nav]')) {

@@ -1,0 +1,106 @@
+{
+  "releaseTag": "plugins-v1",
+  "releaseUrl": "https://github.com/BA-guihua/start/releases/tag/plugins-v1",
+  "updatedAt": "2026-12-23",
+  "plugins": [
+    {
+      "id": "ba-pause-cutter",
+      "name": "剪暂停视频工具",
+      "subtitle": "BA Pause Cutter · 总力战 / 大决战 / 无限制决战录屏去暂停",
+      "version": "v0.3.0",
+      "badge": "剪",
+      "accent": "#c84b6c",
+      "tint": "#fdebf0",
+      "platform": "Windows 10 / 11 64 位",
+      "environment": "便携免装 · 内置 FFmpeg",
+      "fileName": "BA-Pause-Cutter-v0.3.0-Portable.zip",
+      "sizeBytes": 83976942,
+      "sha256": "42d4e7eb1b304f1e9bd9cfc322974000a7dc3684b7298bf9b6784a9a6d216c3e",
+      "downloadUrl": "https://github.com/BA-guihua/start/releases/download/plugins-v1/BA-Pause-Cutter-v0.3.0-Portable.zip",
+      "summary": "自动识别并剪除蔚蓝档案录屏中的暂停界面及其淡入动画，默认导出纯净静音成片，无需安装 Python 或 FFmpeg。",
+      "highlights": [
+        "兼容总力战 / 大决战（6 人面板）与无限制决战（10 人宽版面板）",
+        "高频连点暂停零吞帧，自动回溯淡入动画第 1 帧",
+        "自动探测硬件加速（NVENC / QSV / AMF），失败无缝回退 CPU 编码",
+        "默认导出静音视频并支持生成四帧切点对比校验图"
+      ],
+      "usageSteps": [
+        "将压缩包完整解压到本地目录（请勿在压缩包预览窗口内直接双击）。",
+        "双击运行 ba-pause-cutter.exe，或将单个录屏视频直接拖到 EXE 图标上预填路径。",
+        "点击「选择视频...」导入录屏，确认默认导出路径（原文件名末尾带 _nopause.mp4）。",
+        "点击「确定生成」，等待进度条完成后点击「打开输出目录」即可获取成片。"
+      ],
+      "notes": [
+        "首次启动需约 1~2 秒解压临时运行组件，属于正常现象。",
+        "已自动屏蔽“是否跳过？”确认小窗与中部提示条；兼容耶索德等高亮地图。",
+        "若 Windows Defender 弹出未知发布者提示，点击「更多信息 → 仍要运行」。"
+      ]
+    },
+    {
+      "id": "ba-axis-tool",
+      "name": "标准化轴本及悬浮窗",
+      "subtitle": "BA Axis Tool · 文字轴规范化与战斗倒计时置顶浮窗",
+      "version": "v1.0",
+      "badge": "轴",
+      "accent": "#2568a5",
+      "tint": "#e3f0ff",
+      "platform": "Windows 10 (1903+) / 11 64 位",
+      "environment": "Rust 单文件 · 需 MuMu 12",
+      "fileName": "ba-axis-tool-v1.0.zip",
+      "sizeBytes": 403790,
+      "sha256": "1c9eb3ddfa3142bd986114a768490d8531383ccdc392ef55439d19959577b8a4",
+      "downloadUrl": "https://github.com/BA-guihua/start/releases/download/plugins-v1/ba-axis-tool-v1.0.zip",
+      "summary": "把速记文字轴一键整理为「时间 | 费用 | 动作」三列对齐的标准 .txt 轴本，并在战斗中提供极低资源占用的置顶悬浮窗跟随 MuMu 右上角倒计时。",
+      "highlights": [
+        "绿色单文件约 653 KB，无需安装 Rust、Python、.NET 或 VC++ 运行库",
+        "第一副页左原文 / 右三列标准轴对照，支持批量替换与最大 1 MB 文本",
+        "第二副页置顶只读浮窗，支持 1+2（默认）与 2+3 两组显示预设",
+        "统一支持 0–22c 费用范围，同时覆盖总力战与爬塔（制约解除决战）"
+      ],
+      "usageSteps": [
+        "解压后双击 ba-axis-tool.exe 即可直接运行。",
+        "在「标准化」副页粘贴或导入速记文字轴，点击「生成标准化文字轴」，按需修改后保存为 .txt。",
+        "切换到「悬浮窗」副页导入标准轴 .txt，点击「显示悬浮窗」即可在战斗中置顶对照。"
+      ],
+      "notes": [
+        "仅通过 Windows 外部窗口采集读取 MuMu 右上角倒计时，不注入进程、不读取内存、不联网。",
+        "纯本地规则运算，不含自动打轴、按键宏或大模型调用。",
+        "常规走时未跨组时浮窗 0 次重绘，绝不拖慢模拟器帧率。"
+      ]
+    },
+    {
+      "id": "mumu-point-tool",
+      "name": "MuMu 点位工具",
+      "subtitle": "MuMu 点位辅助工具 · 键位方案录制、生成与冲突整合",
+      "version": "v1.5.0",
+      "badge": "点",
+      "accent": "#167664",
+      "tint": "#e2f5ef",
+      "platform": "Windows 10 / 11 64 位",
+      "environment": "绿色目录版 · 仅支持 MuMu 12",
+      "fileName": "mumu-point-tool-v1.5.0.zip",
+      "sizeBytes": 46395122,
+      "sha256": "434f83d83ab9dd45460ab21e83cb598435eea13f4bf6eeb6edf64e0dd5577017",
+      "downloadUrl": "https://github.com/BA-guihua/start/releases/download/plugins-v1/mumu-point-tool-v1.5.0.zip",
+      "summary": "为 MuMu 12 模拟器提供「记点位、写键位、并方案」一体化辅助，仅读写 keymapConfig JSON 文件，不向模拟器注入任何输入。",
+      "highlights": [
+        "热键（默认 F6）录制点击坐标，支持单点高亮与固定选中防飘移",
+        "一键生成单键点击、连点宏与三键宏，并自动预填空闲按键",
+        "双画布可视化整合主/副方案，支持冲突检测、改键加入与撤销/重做",
+        "写入前自动备份并比对文件指纹，支持外部修改自动同步与失败回滚"
+      ],
+      "usageSteps": [
+        "完整解压得到 mumu-point-tool 文件夹，双击文件夹内的 mumu-point-tool.exe 启动。",
+        "确认顶部已自动识别 MuMu 12 的 keymapConfig 目录（未识别时点「选择目录…」手动指定）。",
+        "在「点位记录」页按 F6 录制模拟器画面点击，选中点位后填入键值即可生成键位或宏。",
+        "在「点位整合」页选择主/副方案，点击冲突键位可逐键合并、改键加入或另存为副本。"
+      ],
+      "notes": [
+        "请勿单独复制 exe，必须与同级的 _internal 文件夹放在一起。",
+        "仅支持 MuMu 12（MuMu 6 目录与窗口结构不同）。",
+        "若 MuMu 以管理员身份运行，本工具也需要右键「以管理员身份运行」才能正常录制。",
+        "修改键位后建议在模拟器内切换一次方案再切回，或按 F12 确认生效。"
+      ]
+    }
+  ]
+}

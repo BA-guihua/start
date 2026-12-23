@@ -9,7 +9,7 @@ import { readStorageJson, writeStorageJson } from '../assets/storage.mjs';
 const $ = (id) => document.getElementById(id);
 const DATA = new URL('../data/', import.meta.url);
 const VENDOR = new URL('vendor/tesseract/', import.meta.url);
-const LOCAL_GIFT_ICON_BASE = new URL('../meme/assets/gifts/', import.meta.url);
+const LOCAL_GIFT_ICON_BASE = new URL('assets/gifts/', import.meta.url);
 const STORAGE_KEY = 'ba-bond-planner-v1';
 const MAX_TARGETS = 20;
 const MAX_IDLE_MATCHES = 80;

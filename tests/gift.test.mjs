@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { eligible, giftExp, plan, planWithoutInventory } from '../gift/planner.mjs';
 import { findGiftRows, readGiftQuantity } from '../gift/scan.mjs';
@@ -229,4 +230,18 @@ test('数量识别：贴边格子采样坐标钳制在画布内', async () => {
   });
   assert.equal(count, 12);
   assert.equal(minAlpha, 255);
+});
+
+test('离线礼物图标已迁移至 gift/assets/gifts/ 且不再依赖 meme/', async () => {
+  const giftApp = await readFile(new URL('../gift/app.mjs', import.meta.url), 'utf8');
+  assert.match(giftApp, /new URL\('assets\/gifts\/', import\.meta\.url\)/);
+  assert.doesNotMatch(giftApp, /\.\.\/meme\//);
+
+  const giftItems = JSON.parse(await readFile(new URL('../data/gift-items.json', import.meta.url), 'utf8'));
+  const icons = [...new Set(giftItems.items.map((item) => item.icon).filter(Boolean))];
+  assert.ok(icons.length >= 51, `期望至少 51 个礼物图标，实际 ${icons.length}`);
+  for (const icon of icons) {
+    const iconUrl = new URL(`../gift/assets/gifts/${icon}.webp`, import.meta.url);
+    assert.ok(existsSync(iconUrl), `缺少礼物图标：gift/assets/gifts/${icon}.webp`);
+  }
 });
