@@ -242,57 +242,100 @@ function handleRuleSubmit(event) {
   renderRules();
 }
 
-/** 生成器每次都要拿最新快照，所以固定穿透缓存。 */
-function readJson(path) {
-  return fetchJson(DATA, path, { bust: true });
+/** 默认走 SWR 持久缓存秒开，仅点击「重新读取数据」时才穿透缓存。 */
+function readJson(path, { bust = false, swr = !bust, onUpdate } = {}) {
+  return fetchJson(DATA, path, { bust, swr, onUpdate });
 }
 
-async function load() {
+let loadedCatalog = null;
+let loadedCompact = null;
+let loadedAvatars = null;
+
+function applyLoadedSnapshot(catalog, compact, avatarIndex) {
+  if (!catalog || !compact) return false;
+  if (catalog.snapshot?.generatedAt !== compact.generated) {
+    throw Error('站点正在发布新版数据，请稍后重新读取。');
+  }
+  loadedCatalog = catalog;
+  loadedCompact = compact;
+  loadedAvatars = avatarIndex;
+  model = prepareModel(catalog);
+  studentById = new Map(model.students.map((student) => [Number(student.id), student]));
+  snapshot = compact;
+  avatars = createAvatarSheet(avatarIndex, { baseUrl: PAGE });
+  message('');
+
+  for (const key of Object.keys(choices)) choices[key] = studentBy(choices[key]?.id);
+
+  $('synced').textContent = formatBeijingTime(model.generated) || '暂无同步记录';
+  $('snapshot').textContent = formatBeijingTime(model.snapshot?.generatedAt) || '—';
+  $('coverage').textContent = `共 ${model.snapshot?.raidCount ?? 0} 期 · 始于 ${formatDate(model.oldestDate)}`;
+  for (const [kind, id] of [['TA', 'ta'], ['GA', 'ga']]) {
+    const battle = model.latest[kind];
+    $(id).textContent = battle ? `${battle.season} · ${battle.title}` : '—';
+    $(`${id}-date`).textContent = battle ? formatDate(battle.date) : '';
+  }
+
+  const issues = coverageIssues(model);
+  $('coverage-warning').hidden = !issues.length;
+  $('coverage-warning').textContent = issues.join(' ');
+
+  const undated = undatedStudents(model);
+  $('release-warning').hidden = !undated.length;
+  $('release-warning').textContent = undated.length
+    ? `${undated.length} 名学生的实装日待核实，暂按图鉴顺序定位：${undated.map((student) => student.name).join('、')}`
+    : '';
+
+  const select = $('season');
+  const before = select.value;
+  select.replaceChildren();
+  for (const battle of model.battles) select.add(new Option(battleOption(battle), battle.k));
+  if (battleBy(before)) select.value = before;
+  renderBrackets();
+  renderRules();
+  updateSelection();
+  return true;
+}
+
+function tryApplyBackgroundUpdate() {
+  if (!loadedCatalog || !loadedCompact) return;
+  if (loadedCatalog.snapshot?.generatedAt !== loadedCompact.generated) return;
+  try {
+    applyLoadedSnapshot(loadedCatalog, loadedCompact, loadedAvatars);
+  } catch {
+    // 后台更新失败时保留当前可用视图。
+  }
+}
+
+async function load({ bust = false } = {}) {
   $('reload').disabled = true;
   try {
     const [catalog, compact, avatarIndex] = await Promise.all([
-      readJson('usage-catalog.json'),
-      readJson('usage-compact.json'),
-      readJson('usage-avatars.json').catch(() => null),
+      readJson('usage-catalog.json', {
+        bust,
+        onUpdate: (fresh) => {
+          loadedCatalog = fresh;
+          tryApplyBackgroundUpdate();
+        },
+      }),
+      readJson('usage-compact.json', {
+        bust,
+        onUpdate: (fresh) => {
+          loadedCompact = fresh;
+          tryApplyBackgroundUpdate();
+        },
+      }),
+      readJson('usage-avatars.json', {
+        bust,
+        onUpdate: (fresh) => {
+          loadedAvatars = fresh;
+          avatars = createAvatarSheet(fresh, { baseUrl: PAGE });
+          updateSelection();
+          renderRules();
+        },
+      }).catch(() => null),
     ]);
-    if (catalog.snapshot?.generatedAt !== compact.generated) {
-      throw Error('站点正在发布新版数据，请稍后重新读取。');
-    }
-    model = prepareModel(catalog);
-    studentById = new Map(model.students.map((student) => [Number(student.id), student]));
-    snapshot = compact;
-    avatars = createAvatarSheet(avatarIndex, { baseUrl: PAGE });
-    message('');
-
-    for (const key of Object.keys(choices)) choices[key] = studentBy(choices[key]?.id);
-
-    $('synced').textContent = formatBeijingTime(model.generated) || '暂无同步记录';
-    $('snapshot').textContent = formatBeijingTime(model.snapshot?.generatedAt) || '—';
-    $('coverage').textContent = `共 ${model.snapshot?.raidCount ?? 0} 期 · 始于 ${formatDate(model.oldestDate)}`;
-    for (const [kind, id] of [['TA', 'ta'], ['GA', 'ga']]) {
-      const battle = model.latest[kind];
-      $(id).textContent = battle ? `${battle.season} · ${battle.title}` : '—';
-      $(`${id}-date`).textContent = battle ? formatDate(battle.date) : '';
-    }
-
-    const issues = coverageIssues(model);
-    $('coverage-warning').hidden = !issues.length;
-    $('coverage-warning').textContent = issues.join(' ');
-
-    const undated = undatedStudents(model);
-    $('release-warning').hidden = !undated.length;
-    $('release-warning').textContent = undated.length
-      ? `${undated.length} 名学生的实装日待核实，暂按图鉴顺序定位：${undated.map((student) => student.name).join('、')}`
-      : '';
-
-    const select = $('season');
-    const before = select.value;
-    select.replaceChildren();
-    for (const battle of model.battles) select.add(new Option(battleOption(battle), battle.k));
-    if (battleBy(before)) select.value = before;
-    renderBrackets();
-    renderRules();
-    updateSelection();
+    applyLoadedSnapshot(catalog, compact, avatarIndex);
   } catch (error) {
     model = null;
     studentById = new Map();
@@ -321,7 +364,7 @@ async function handleExport() {
       rules,
       loadFull: (year) => readJson(`usage-full/${year}.json`),
     });
-    const template = await readBytes(import.meta.url, 'template.xlsx', { bust: true });
+    const template = await readBytes(import.meta.url, 'template.xlsx');
     const bytes = await buildWorkbook({ template, students, JSZip: globalThis.JSZip });
     downloadBlob(new Blob([bytes], { type: XLSX_MIME }), `就业统计_${first.name}至${last.name}.xlsx`, { revokeAfterMs: 5000 });
     message('已生成 Excel。');
@@ -365,7 +408,7 @@ function bindEvents() {
   $('season').addEventListener('change', renderBrackets);
   $('cancel-rule').addEventListener('click', endEdit);
   $('rule-form').addEventListener('submit', handleRuleSubmit);
-  $('reload').addEventListener('click', load);
+  $('reload').addEventListener('click', () => load({ bust: true }));
   $('export').addEventListener('click', handleExport);
 }
 

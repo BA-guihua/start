@@ -2,8 +2,7 @@ import { readJson } from './data.mjs';
 
 const list = document.querySelector('#quickLinks');
 
-try {
-  const links = await readJson(new URL('../data/', import.meta.url), 'links.json');
+function renderLinks(links) {
   list.replaceChildren(...links.map((link) => {
     const anchor = document.createElement('a');
     anchor.href = link.url;
@@ -19,6 +18,16 @@ try {
     anchor.append(mark);
     return anchor;
   }));
+}
+
+try {
+  const links = await readJson(new URL('../data/', import.meta.url), 'links.json', {
+    swr: true,
+    onUpdate: (fresh) => {
+      if (Array.isArray(fresh)) renderLinks(fresh);
+    },
+  });
+  renderLinks(links);
 } catch {
   list.textContent = '链接清单读取失败，请刷新重试。';
 }

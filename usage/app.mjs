@@ -73,16 +73,42 @@ function element(tag, className, html) {
   return node;
 }
 
-function loadJson(path, bust = false) {
-  return readJson(DATA, path, { bust });
+function loadJson(path, options = false) {
+  const normalized = typeof options === 'boolean'
+    ? { bust: options, swr: !options }
+    : options;
+  return readJson(DATA, path, normalized);
 }
 
+const inflightEntries = new Map();
+
 async function loadEntries(sid, bust = false) {
-  if (!bust && state.entries.has(sid)) return state.entries.get(sid);
-  const payload = await loadJson(`usage/${sid}.json`, bust);
-  const entries = payload?.entries ?? [];
-  state.entries.set(sid, entries);
-  return entries;
+  const id = Number(sid);
+  if (!bust && state.entries.has(id)) return state.entries.get(id);
+  if (!bust && inflightEntries.has(id)) return inflightEntries.get(id);
+  const promise = loadJson(`usage/${id}.json`, {
+    bust,
+    swr: !bust,
+    onUpdate: (fresh) => {
+      const nextEntries = fresh?.entries ?? [];
+      state.entries.set(id, nextEntries);
+      if (state.sid === id) rerenderEntries();
+    },
+  }).then((payload) => {
+    const entries = payload?.entries ?? [];
+    state.entries.set(id, entries);
+    return entries;
+  }).finally(() => {
+    if (inflightEntries.get(id) === promise) inflightEntries.delete(id);
+  });
+  if (!bust) inflightEntries.set(id, promise);
+  return promise;
+}
+
+function prefetchEntries(sid) {
+  const id = Number(sid);
+  if (!Number.isFinite(id) || state.entries.has(id) || inflightEntries.has(id)) return;
+  loadEntries(id, false).catch(() => {});
 }
 
 function battles() {
@@ -514,20 +540,42 @@ function toast(html, duration = 5200) {
   toastTimer = setTimeout(() => node.classList.remove('show'), duration);
 }
 
+function applyCatalog(catalog) {
+  state.recruit = new Map((catalog?.students ?? [])
+    .filter((student) => student.recruit)
+    .map((student) => [Number(student.id), student.recruit]));
+  if (state.sid != null && state.raidKey != null) renderDetail();
+}
+
 async function readSnapshot(bust) {
-  const [index, avatars, status, catalog] = await Promise.all([
-    loadJson('usage-index.json', bust),
-    loadJson('usage-avatars.json', bust).catch(() => null),
-    loadJson('usage-status.json', bust).catch(() => null),
-    // 招募类型只在目录里，缺了也不影响其它视图。
-    loadJson('usage-catalog.json', bust).catch(() => null),
+  const options = (onUpdate) => ({ bust, swr: !bust, onUpdate });
+  const [index, avatars, status] = await Promise.all([
+    loadJson('usage-index.json', options((fresh) => {
+      state.index = fresh;
+      indexData();
+      renderHeader();
+      renderStudents();
+      if (state.sid != null) rerenderEntries();
+    })),
+    loadJson('usage-avatars.json', options((fresh) => {
+      state.avatars = fresh;
+      initAvatars();
+      renderStudents();
+      if (state.sid != null) renderDetail();
+    })).catch(() => null),
+    loadJson('usage-status.json', options((fresh) => {
+      state.status = fresh;
+      showSync();
+    })).catch(() => null),
   ]);
   state.index = index;
   state.avatars = avatars;
   state.status = status;
-  state.recruit = new Map((catalog?.students ?? [])
-    .filter((student) => student.recruit)
-    .map((student) => [Number(student.id), student.recruit]));
+
+  // 招募类型只在详情徽标里用到，后台非阻塞拉取以显著缩短首屏等待。
+  loadJson('usage-catalog.json', options((fresh) => applyCatalog(fresh)))
+    .then((catalog) => applyCatalog(catalog))
+    .catch(() => null);
 }
 
 async function refresh() {
@@ -539,6 +587,7 @@ async function refresh() {
   try {
     const before = state.index?.generated;
     await readSnapshot(true);
+    state.entries.clear();
     indexData();
     initAvatars();
     renderHeader();
@@ -605,9 +654,22 @@ async function boot() {
       rerenderEntries();
     });
   });
-  $('#student-list').addEventListener('click', (event) => {
+  const studentList = $('#student-list');
+  let hoverTimer = null;
+  studentList.addEventListener('click', (event) => {
     const button = event.target.closest('button.stu[data-id]');
     if (button) selectStudent(button.dataset.id);
+  });
+  studentList.addEventListener('mouseover', (event) => {
+    const button = event.target.closest('button.stu[data-id]');
+    if (!button) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => prefetchEntries(button.dataset.id), 70);
+  });
+  studentList.addEventListener('mouseleave', () => clearTimeout(hoverTimer));
+  studentList.addEventListener('focusin', (event) => {
+    const button = event.target.closest('button.stu[data-id]');
+    if (button) prefetchEntries(button.dataset.id);
   });
   $('#raid-list').addEventListener('click', (event) => {
     const button = event.target.closest('button.raid[data-k]');

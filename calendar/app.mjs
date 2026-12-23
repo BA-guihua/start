@@ -385,9 +385,21 @@ function paintHistory() {
 /* 读取数据                                                            */
 /* ------------------------------------------------------------------ */
 
-async function readSyncStatus() {
+let latestSync = null;
+
+async function readSyncStatus(bust = false) {
   try {
-    const data = await readJson(DATA_BASE, 'calendar-status.json', { bust: true });
+    const data = await readJson(DATA_BASE, 'calendar-status.json', {
+      bust,
+      swr: !bust,
+      onUpdate: (fresh) => {
+        if (!fresh || typeof fresh !== 'object') return;
+        latestSync = fresh;
+        if (state.entries.length) {
+          setStatus(describeSnapshot(latestSync), latestSync.ok === false ? 'error' : 'info');
+        }
+      },
+    });
     return data && typeof data === 'object' ? data : null;
   } catch {
     return null;
@@ -405,24 +417,39 @@ function describeSnapshot(sync) {
   return parts.join(' · ');
 }
 
-async function load() {
+function applyCalendarData(payload, sync) {
+  const entries = normalizeEntries(payload);
+  if (!entries.length) throw new Error('排期数据为空');
+  state.entries = entries;
+  state.entryByKey = new Map(entries.map((entry) => [entryKey(entry), entry]));
+  state.updated = typeof payload.updated === 'string' ? payload.updated : '';
+  $('coverage').textContent = coverageText(entries);
+  render();
+  setStatus(describeSnapshot(sync), sync && sync.ok === false ? 'error' : 'info');
+}
+
+async function load({ bust = false } = {}) {
   const button = $('refresh');
   if (button.disabled) return;
   button.disabled = true;
   setStatus('正在读取排期…');
   try {
     const [payload, sync] = await Promise.all([
-      readJson(DATA_BASE, 'calendar.json', { bust: true }),
-      readSyncStatus(),
+      readJson(DATA_BASE, 'calendar.json', {
+        bust,
+        swr: !bust,
+        onUpdate: (fresh) => {
+          try {
+            applyCalendarData(fresh, latestSync);
+          } catch {
+            // 后台更新数据异常时保留当前视图。
+          }
+        },
+      }),
+      readSyncStatus(bust),
     ]);
-    const entries = normalizeEntries(payload);
-    if (!entries.length) throw new Error('排期数据为空');
-    state.entries = entries;
-    state.entryByKey = new Map(entries.map((entry) => [entryKey(entry), entry]));
-    state.updated = typeof payload.updated === 'string' ? payload.updated : '';
-    $('coverage').textContent = coverageText(entries);
-    render();
-    setStatus(describeSnapshot(sync), sync && sync.ok === false ? 'error' : 'info');
+    latestSync = sync;
+    applyCalendarData(payload, sync);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (state.entries.length) {
@@ -533,7 +560,7 @@ function bind() {
     }
   });
 
-  $('refresh').addEventListener('click', load);
+  $('refresh').addEventListener('click', () => load({ bust: true }));
   $('detail').addEventListener('click', (event) => {
     if (event.target === $('detail')) $('detail').close();
   });

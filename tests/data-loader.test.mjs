@@ -22,7 +22,40 @@ function stubFetch(response) {
 }
 
 function jsonResponse(payload) {
-  return { ok: true, status: 200, json: async () => payload };
+  const raw = JSON.stringify(payload);
+  return { ok: true, status: 200, text: async () => raw, json: async () => payload };
+}
+
+function stubCaches() {
+  const store = new Map();
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  const mockCache = {
+    async match(key) {
+      return store.get(String(key)) ?? undefined;
+    },
+    async put(key, response) {
+      store.set(String(key), response);
+    },
+  };
+  Object.defineProperty(globalThis, 'caches', {
+    configurable: true,
+    value: {
+      async open() {
+        return mockCache;
+      },
+    },
+  });
+  return {
+    store,
+    restore() {
+      if (originalDescriptor) Object.defineProperty(globalThis, 'caches', originalDescriptor);
+      else delete globalThis.caches;
+    },
+  };
+}
+
+function flushMicrotasks() {
+  return new Promise((resolve) => setTimeout(resolve, 10));
 }
 
 test('按 base 解析路径并返回 JSON', async () => {
@@ -78,5 +111,92 @@ test('支持用模块 URL 作为 base 读同目录文件', async () => {
     assert.equal(stub.calls[0].url, 'https://example.com/usage/excel/template.xlsx');
   } finally {
     stub.restore();
+  }
+});
+
+test('swr 首次写入缓存，二次秒返且内容未变不触发 onUpdate', async () => {
+  const cacheStub = stubCaches();
+  const stub = stubFetch(() => jsonResponse({ v: 1 }));
+  let updates = 0;
+  try {
+    assert.deepEqual(await readJson(BASE, 'calendar.json', { swr: true }), { v: 1 });
+    assert.equal(cacheStub.store.size, 1);
+
+    const second = await readJson(BASE, 'calendar.json', {
+      swr: true,
+      onUpdate: () => {
+        updates += 1;
+      },
+    });
+    assert.deepEqual(second, { v: 1 });
+    await flushMicrotasks();
+    assert.equal(stub.calls.length, 2, '二次调用应先返回缓存并在后台静默校验');
+    assert.equal(updates, 0, '内容未变化不应触发 onUpdate');
+  } finally {
+    stub.restore();
+    cacheStub.restore();
+  }
+});
+
+test('swr 后台发现新数据时更新缓存并回调 onUpdate', async () => {
+  const cacheStub = stubCaches();
+  let version = 1;
+  const stub = stubFetch(() => jsonResponse({ v: version }));
+  const updated = [];
+  try {
+    assert.deepEqual(await readJson(BASE, 'calendar.json', { swr: true }), { v: 1 });
+    version = 2;
+    const immediate = await readJson(BASE, 'calendar.json', {
+      swr: true,
+      onUpdate: (data) => updated.push(data),
+    });
+    assert.deepEqual(immediate, { v: 1 }, '应立即返回旧缓存');
+    await flushMicrotasks();
+    assert.deepEqual(updated, [{ v: 2 }], '后台拿到新版应触发 onUpdate');
+
+    const third = await readJson(BASE, 'calendar.json', { swr: true });
+    assert.deepEqual(third, { v: 2 }, '缓存应已更新为新版');
+    await flushMicrotasks();
+  } finally {
+    stub.restore();
+    cacheStub.restore();
+  }
+});
+
+test('bust 穿透网络并顺带刷新规范 URL 的缓存', async () => {
+  const cacheStub = stubCaches();
+  let version = 1;
+  const stub = stubFetch(() => jsonResponse({ v: version }));
+  try {
+    await readJson(BASE, 'gift-items.json', { swr: true });
+    version = 2;
+    assert.deepEqual(await readJson(BASE, 'gift-items.json', { bust: true }), { v: 2 });
+    assert.equal(cacheStub.store.size, 1, '缓存键不应包含时间戳参数');
+    const cached = await cacheStub.store.get('https://example.com/data/gift-items.json').text();
+    assert.deepEqual(JSON.parse(cached), { v: 2 });
+  } finally {
+    stub.restore();
+    cacheStub.restore();
+  }
+});
+
+test('caches 不可用或抛错时自动降级为普通 fetch', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  Object.defineProperty(globalThis, 'caches', {
+    configurable: true,
+    value: {
+      async open() {
+        throw new Error('caches disabled');
+      },
+    },
+  });
+  const stub = stubFetch(() => jsonResponse({ ok: 9 }));
+  try {
+    assert.deepEqual(await readJson(BASE, 'links.json', { swr: true }), { ok: 9 });
+    assert.equal(stub.calls.length, 1);
+  } finally {
+    stub.restore();
+    if (originalDescriptor) Object.defineProperty(globalThis, 'caches', originalDescriptor);
+    else delete globalThis.caches;
   }
 });

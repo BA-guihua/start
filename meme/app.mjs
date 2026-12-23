@@ -358,10 +358,10 @@ async function init() {
   bindEvents();
   try {
     const [studentsData, itemsData, avatarsData, manifestData] = await Promise.all([
-      readJson(DATA_BASE, 'gift-students.json'),
-      readJson(DATA_BASE, 'gift-items.json'),
-      readJson(DATA_BASE, 'usage-avatars.json'),
-      readJson(ASSETS_BASE, 'bases/manifest.json').catch(() => ({ bases: {} })),
+      readJson(DATA_BASE, 'gift-students.json', { swr: true }),
+      readJson(DATA_BASE, 'gift-items.json', { swr: true }),
+      readJson(DATA_BASE, 'usage-avatars.json', { swr: true }),
+      readJson(ASSETS_BASE, 'bases/manifest.json', { swr: true }).catch(() => ({ bases: {} })),
     ]);
 
     state.students = studentsData.students || [];
