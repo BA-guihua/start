@@ -404,6 +404,8 @@ main {
   padding: 4px 8px;
   border-radius: 10px;
   min-height: 42px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
 }
 
 .stu .nm {
@@ -436,6 +438,8 @@ main {
   gap: 10px;
   padding: 9px 10px;
   border-radius: 11px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 .tag {

@@ -2,15 +2,17 @@ import { UNIVERSAL_GIFT, plan, planWithoutInventory } from './planner.mjs';
 import { exportPlanPng } from './export.mjs';
 import { scanInventoryScreenshot } from './ocr.mjs';
 import { readJson } from '../assets/data.mjs';
+import { createAvatarSheet } from '../assets/avatar.mjs';
 import { formatBeijingTime } from '../assets/time.mjs';
 import { readStorageJson, writeStorageJson } from '../assets/storage.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DATA = new URL('../data/', import.meta.url);
 const VENDOR = new URL('vendor/tesseract/', import.meta.url);
+const LOCAL_GIFT_ICON_BASE = new URL('../meme/assets/gifts/', import.meta.url);
 const STORAGE_KEY = 'ba-bond-planner-v1';
 const MAX_TARGETS = 20;
-const AVATAR_URL = 'https://schaledb.com/images/student/icon/';
+const MAX_IDLE_MATCHES = 80;
 const GIFT_ICON_URL = 'https://schaledb.com/images/item/icon/';
 
 const DEFAULT_STATE = { targets: [], inventory: {}, cap: true, wide: false, strategy: 'priority', noInventory: false };
@@ -41,6 +43,8 @@ let studentsNewestFirst = [];
 let gifts = [];
 let orderedGifts = [];
 let levels = [];
+let avatarSheet = null;
+let avatarTileSize = 64;
 let exportPlan = null;
 
 function element(tag, text) {
@@ -96,48 +100,60 @@ function giftIcon(gift, forExport = false) {
   const image = document.createElement('img');
   image.className = 'gift-icon';
   image.alt = '';
-  if (forExport) image.crossOrigin = 'anonymous';
-  else image.loading = 'lazy';
-  image.src = `${GIFT_ICON_URL}${encodeURIComponent(gift.icon)}.webp`;
-  image.onerror = () => image.remove();
+  if (!forExport) {
+    image.loading = 'lazy';
+    image.decoding = 'async';
+  }
+  const encoded = `${encodeURIComponent(gift.icon)}.webp`;
+  let triedRemote = false;
+  image.onerror = () => {
+    if (triedRemote) {
+      image.remove();
+      return;
+    }
+    triedRemote = true;
+    if (forExport) image.crossOrigin = 'anonymous';
+    image.src = `${GIFT_ICON_URL}${encoded}`;
+  };
+  image.src = new URL(encoded, LOCAL_GIFT_ICON_BASE).href;
   return image;
 }
 
-function avatar(student, forExport = false) {
-  const image = document.createElement('img');
-  image.className = 'avatar';
-  image.alt = '';
-  if (forExport) {
-    image.crossOrigin = 'anonymous';
-  } else {
-    image.loading = 'lazy';
-    image.onerror = () => {
-      const fallback = element('span', student.name[0]);
-      fallback.className = 'avatar';
-      fallback.setAttribute('aria-hidden', 'true');
-      image.replaceWith(fallback);
-    };
+function avatar(student, size = 36) {
+  const node = document.createElement('span');
+  node.className = 'avatar';
+  node.setAttribute('aria-hidden', 'true');
+  if (size !== 36) {
+    node.style.width = `${size}px`;
+    node.style.height = `${size}px`;
   }
-  image.src = `${AVATAR_URL}${student.id}.webp`;
-  return image;
+  if (!avatarSheet?.applySprite(node, student.id, size, { autoHeight: true })) {
+    node.textContent = student.name[0] || '?';
+  }
+  return node;
 }
 
 function beijingTime(iso) {
   return formatBeijingTime(iso, { separator: '/', fallback: '—' });
 }
 
-/** 好感数据只随同步变化，读取时固定穿透缓存，避免拿到上次的礼物库存口径。 */
-function readData(name) {
-  return readJson(DATA, name, { bust: true });
+/** 默认走 SWR 持久缓存秒开，后台静默校验同步更新。 */
+function readData(name, { bust = false, onUpdate } = {}) {
+  return readJson(DATA, name, { bust, swr: !bust, onUpdate });
+}
+
+function applyStatus(status) {
+  if (!status || typeof status !== 'object') return;
+  $('synced').textContent = status.last_success ? `同步于 ${beijingTime(status.last_success)}` : '尚未同步';
+  $('datum-sub').textContent = status.ok
+    ? `${status.counts.students} 名学生 · ${status.counts.items} 种礼物`
+    : `上次同步失败：${status.error || '未知原因'}`;
 }
 
 async function loadStatus() {
   try {
-    const status = await readData('gift-status.json');
-    $('synced').textContent = status.last_success ? `同步于 ${beijingTime(status.last_success)}` : '尚未同步';
-    $('datum-sub').textContent = status.ok
-      ? `${status.counts.students} 名学生 · ${status.counts.items} 种礼物`
-      : `上次同步失败：${status.error || '未知原因'}`;
+    const status = await readData('gift-status.json', { onUpdate: applyStatus });
+    applyStatus(status);
   } catch {
     $('synced').textContent = '状态未知';
     $('datum-sub').textContent = '未能读取同步状态';
@@ -165,10 +181,16 @@ function renderMatches() {
   const query = normalize($('student').value);
   const selectedIds = new Set(state.targets.map((target) => target.id));
   const atLimit = state.targets.length >= MAX_TARGETS;
+  const maxShown = query ? Infinity : MAX_IDLE_MATCHES;
   const fragment = document.createDocumentFragment();
   let matched = 0;
+  let truncated = false;
   for (const { student, searchText } of studentsNewestFirst) {
     if (selectedIds.has(student.id) || (query && !searchText.includes(query))) continue;
+    if (matched >= maxShown) {
+      truncated = true;
+      break;
+    }
     matched += 1;
     const button = actionButton(student.name, () => {
       state.targets.push({ id: student.id, level: 1, progress: 0 });
@@ -178,13 +200,18 @@ function renderMatches() {
       renderTargets();
       panel.hidden = true;
     });
-    button.prepend(avatar(student));
+    button.prepend(avatar(student, 36));
     button.disabled = atLimit;
     fragment.append(button);
   }
   if (!matched) {
     panel.textContent = '没有匹配的学生。';
     return;
+  }
+  if (truncated) {
+    const hint = element('div', `仅显示前 ${MAX_IDLE_MATCHES} 名，输入姓名继续筛选`);
+    hint.className = 'matches-more';
+    fragment.append(hint);
   }
   panel.replaceChildren(fragment);
 }
@@ -230,7 +257,7 @@ function renderTargets() {
 
     const identity = element('div');
     identity.className = 'target-identity';
-    identity.append(avatar(student), element('strong', student.name));
+    identity.append(avatar(student, 27), element('strong', student.name));
     const fields = element('div');
     fields.className = 'target-fields';
     fields.append(rank, progress);
@@ -328,7 +355,7 @@ function calculate() {
     const block = element('div');
     block.className = 'resultrow';
     const title = element('strong', `${index + 1}. ${row.student.name}`);
-    title.prepend(avatar(row.student));
+    title.prepend(avatar(row.student, 36));
     title.append(element('span', levelText(row)));
     block.append(title, element('p', progressText(row)), giftList(row.used, '本次无需分配或没有符合设置的礼物。'));
     return block;
@@ -350,7 +377,8 @@ async function exportPng() {
       plan: current,
       isCurrent: () => exportPlan === current,
       giftIcon,
-      avatar,
+      avatarSheet,
+      avatarTileSize,
       isPurple,
       giftMeta,
       levelText,
@@ -403,12 +431,21 @@ async function scanScreenshot() {
 }
 
 async function init() {
-  const [rosterData, itemData, levelData] = await Promise.all([
+  const [rosterData, itemData, levelData, avatarData] = await Promise.all([
     readData('gift-students.json'),
     readData('gift-items.json'),
     readData('bond-levels.json'),
+    readData('usage-avatars.json', {
+      onUpdate: (fresh) => {
+        avatarSheet = createAvatarSheet(fresh, { baseUrl: import.meta.url });
+        avatarTileSize = Number(fresh?.size) || 64;
+        renderTargets();
+      },
+    }).catch(() => null),
     loadStatus(),
   ]);
+  avatarSheet = createAvatarSheet(avatarData, { baseUrl: import.meta.url });
+  avatarTileSize = Number(avatarData?.size) || 64;
   students = new Map(rosterData.students.map((student) => [student.id, student]));
   studentsNewestFirst = [...rosterData.students].reverse().map((student) => ({
     student,

@@ -10,7 +10,8 @@ export async function exportPlanPng({
   plan: current,
   isCurrent,
   giftIcon,
-  avatar,
+  avatarSheet,
+  avatarTileSize = 64,
   isPurple,
   giftMeta,
   levelText,
@@ -28,7 +29,7 @@ export async function exportPlanPng({
 
   const usedGifts = new Map(blocks.flatMap((block) => block.items.map(({ gift }) => [gift.id, gift])));
   const icons = new Map();
-  const portraits = new Map();
+  let sheetImage = null;
   const load = async (image, destination, id) => {
     if (!image) return;
     try {
@@ -38,9 +39,20 @@ export async function exportPlanPng({
       /* 图标跨域不可读时退回文字 */
     }
   };
+  const loadSheet = async () => {
+    if (!avatarSheet?.url) return;
+    const image = new Image();
+    image.src = avatarSheet.url;
+    try {
+      await image.decode();
+      sheetImage = image;
+    } catch {
+      /* 雪碧图加载失败时退回首字头像 */
+    }
+  };
   const pending = [
     ...[...usedGifts.values()].map((gift) => load(giftIcon(gift, true), icons, gift.id)),
-    ...rows.map(({ student }) => load(avatar(student, true), portraits, student.id)),
+    loadSheet(),
   ];
   let timer;
   await Promise.race([
@@ -91,13 +103,23 @@ export async function exportPlanPng({
     box(pad, y, width - pad * 2, heights[index], 13, '#fff');
     const x = pad + inset;
     if (block.student) {
-      const portrait = portraits.get(block.student.id);
-      if (portrait) {
+      const hit = sheetImage && avatarSheet?.lookup(block.student.id);
+      if (hit) {
         ctx.save();
         ctx.beginPath();
         ctx.roundRect(x, y + 10, 32, 32, 7);
         ctx.clip();
-        ctx.drawImage(portrait, x, y + 10, 32, 32);
+        ctx.drawImage(
+          sheetImage,
+          hit.col * avatarTileSize,
+          hit.row * avatarTileSize,
+          avatarTileSize,
+          avatarTileSize,
+          x,
+          y + 10,
+          32,
+          32,
+        );
         ctx.restore();
       } else {
         box(x, y + 10, 32, 32, 7, '#e2edf8');

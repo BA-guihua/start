@@ -678,7 +678,7 @@ def build_avatars(roster: Sequence[Mapping[str, Any]], use_cache: bool) -> dict[
             index[str(student["id"])] = position
 
         buffer = io.BytesIO()
-        sheet.save(buffer, "WEBP", quality=82, method=6)
+        sheet.save(buffer, "WEBP", quality=68, method=6)
     write_bytes_atomic(DATA / "usage-avatars.webp", buffer.getvalue())
     return {"src": "../data/usage-avatars.webp", "cols": columns, "size": AVATAR_SIZE, "idx": index}
 

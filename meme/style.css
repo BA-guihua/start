@@ -238,6 +238,8 @@
   gap: 9px;
   cursor: pointer;
   text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
 }
 
 .combo-option:hover,
