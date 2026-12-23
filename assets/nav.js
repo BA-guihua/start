@@ -41,3 +41,14 @@ for (const header of document.querySelectorAll('[data-nav]')) {
   inner.append(brand, nav);
   header.replaceChildren(inner);
 }
+
+const isLocalhost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || isLocalhost)) {
+  const registerSw = () => {
+    navigator.serviceWorker.register(new URL('sw.js', root).href, { scope: root.pathname }).catch(() => {
+      // 隐私模式或浏览器禁止 SW 时静默降级为普通网络请求。
+    });
+  };
+  if (document.readyState === 'complete') registerSw();
+  else window.addEventListener('load', registerSw, { once: true });
+}

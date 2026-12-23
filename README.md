@@ -14,6 +14,7 @@
 ```
 .
 ├─ index.html            # 导航首页
+├─ sw.js                 # 分层 Service Worker 持久化缓存（突破 Pages 10 分钟缓存上限）
 ├─ calendar/             # 日服日历
 ├─ gift/                 # 好感规划
 ├─ usage/                # 出场率查询
