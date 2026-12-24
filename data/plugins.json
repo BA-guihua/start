@@ -1,7 +1,7 @@
 {
   "releaseTag": "plugins-v1",
   "releaseUrl": "https://github.com/BA-guihua/start/releases/tag/plugins-v1",
-  "updatedAt": "2026-12-23",
+  "updatedAt": "2026-12-24",
   "plugins": [
     {
       "id": "ba-pause-cutter",
@@ -47,12 +47,12 @@
       "platform": "Windows 10 (1903+) / 11 64 位",
       "environment": "Rust 单文件 · 需 MuMu 12",
       "fileName": "ba-axis-tool-v1.0.zip",
-      "sizeBytes": 403790,
-      "sha256": "1c9eb3ddfa3142bd986114a768490d8531383ccdc392ef55439d19959577b8a4",
+      "sizeBytes": 407363,
+      "sha256": "2ceeeb3d2db76fc5dedbd37ea2ce34280f9ef4deae7abac311b350ef3c24ab9d",
       "downloadUrl": "https://github.com/BA-guihua/start/releases/download/plugins-v1/ba-axis-tool-v1.0.zip",
       "summary": "把速记文字轴一键整理为「时间 | 费用 | 动作」三列对齐的标准 .txt 轴本，并在战斗中提供极低资源占用的置顶悬浮窗跟随 MuMu 右上角倒计时。",
       "highlights": [
-        "绿色单文件约 653 KB，无需安装 Rust、Python、.NET 或 VC++ 运行库",
+        "绿色单文件约 661 KB，无需安装 Rust、Python、.NET 或 VC++ 运行库",
         "第一副页左原文 / 右三列标准轴对照，支持批量替换与最大 1 MB 文本",
         "第二副页置顶只读浮窗，支持 1+2（默认）与 2+3 两组显示预设",
         "统一支持 0–22c 费用范围，同时覆盖总力战与爬塔（制约解除决战）"

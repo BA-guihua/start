@@ -55,6 +55,7 @@ test('isValidPlugin 正确拦截缺失或非法字段', () => {
 test('data/plugins.json 清单包含 3 个合法的 plugins-v1 Release 插件', () => {
   assert.equal(manifest.releaseTag, 'plugins-v1');
   assert.equal(manifest.releaseUrl, 'https://github.com/BA-guihua/start/releases/tag/plugins-v1');
+  assert.match(manifest.updatedAt, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(Array.isArray(manifest.plugins));
   assert.equal(manifest.plugins.length, 3);
 
@@ -69,6 +70,10 @@ test('data/plugins.json 清单包含 3 个合法的 plugins-v1 Release 插件', 
     );
     assert.ok(plugin.downloadUrl.endsWith(plugin.fileName), `下载地址与文件名不一致：${plugin.fileName}`);
   }
+
+  const axis = manifest.plugins.find((item) => item.id === 'ba-axis-tool');
+  assert.equal(axis.sizeBytes, 407363);
+  assert.equal(axis.sha256, '2ceeeb3d2db76fc5dedbd37ea2ce34280f9ef4deae7abac311b350ef3c24ab9d');
 });
 
 test('导航与页面结构正确切换到插件下载', () => {
