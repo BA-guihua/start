@@ -72,10 +72,10 @@ test('data/plugins.json 清单包含 3 个合法的 plugins-v1 Release 插件', 
   }
 
   const axis = manifest.plugins.find((item) => item.id === 'ba-axis-tool');
-  assert.equal(axis.version, 'v2.0');
-  assert.equal(axis.fileName, 'ba-axis-tool-v2.0.zip');
-  assert.equal(axis.sizeBytes, 501644);
-  assert.equal(axis.sha256, '0f6fe3f758b0cbd8242fc402cddb704aa3d1e01e2d7c5fcccd19e1fc5fa431be');
+  assert.equal(axis.version, 'v2.1');
+  assert.equal(axis.fileName, 'ba-axis-tool-v2.1.zip');
+  assert.equal(axis.sizeBytes, 503632);
+  assert.equal(axis.sha256, '56397c25d38d56708169681f1d358c9134ef7e86bec148ec8c42a8492b28fe5b');
 });
 
 test('导航与页面结构正确切换到插件下载', () => {

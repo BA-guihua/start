@@ -1,7 +1,7 @@
 {
   "releaseTag": "plugins-v1",
   "releaseUrl": "https://github.com/BA-guihua/start/releases/tag/plugins-v1",
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "plugins": [
     {
       "id": "ba-pause-cutter",
@@ -40,22 +40,22 @@
       "id": "ba-axis-tool",
       "name": "标准化轴本及悬浮窗",
       "subtitle": "BA Axis Tool · 文字轴规范化与战斗倒计时置顶浮窗",
-      "version": "v2.0",
+      "version": "v2.1",
       "badge": "轴",
       "accent": "#2568a5",
       "tint": "#e3f0ff",
       "platform": "Windows 10 (1903+) / 11 64 位",
       "environment": "Rust 单文件 · 需 MuMu 12",
-      "fileName": "ba-axis-tool-v2.0.zip",
-      "sizeBytes": 501644,
-      "sha256": "0f6fe3f758b0cbd8242fc402cddb704aa3d1e01e2d7c5fcccd19e1fc5fa431be",
-      "downloadUrl": "https://github.com/BA-guihua/start/releases/download/plugins-v1/ba-axis-tool-v2.0.zip",
+      "fileName": "ba-axis-tool-v2.1.zip",
+      "sizeBytes": 503632,
+      "sha256": "56397c25d38d56708169681f1d358c9134ef7e86bec148ec8c42a8492b28fe5b",
+      "downloadUrl": "https://github.com/BA-guihua/start/releases/download/plugins-v1/ba-axis-tool-v2.1.zip",
       "summary": "把速记文字轴一键整理为「时间 | 费用 | 动作」三列对齐的标准 .txt 轴本，并在战斗中提供极低资源占用的置顶悬浮窗跟随 MuMu 右上角倒计时。",
       "highlights": [
-        "绿色单文件约 753 KB（内嵌专属应用图标），免安装、零运行库依赖",
+        "绿色单文件约 758 KB（内嵌专属应用图标），免安装、零运行库依赖",
         "标准化页支持「表格 / 文本」双模式编辑、一键确认待核对行与最大 1 MB 文本",
         "改用零黄框 GDI 局部 ROI 采集，消除 Win10 黄色边框与拖动残影，CPU 占用 < 1%",
-        "战斗浮窗「执行期驻留」防子弹时间跳动，支持 A-/A+（70%–250%）字号缩放与 0–22c 全模式覆盖"
+        "战斗浮窗支持自定义显示组数（默认 2+3）与加宽动作区，执行期驻留防子弹时间跳动，支持 A-/A+（70%–250%）字号缩放与 0–22c 全模式覆盖"
       ],
       "usageSteps": [
         "解压后双击 ba-axis-tool.exe 即可直接运行。",
